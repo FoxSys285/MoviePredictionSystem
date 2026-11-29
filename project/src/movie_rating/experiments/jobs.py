@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
@@ -16,6 +16,18 @@ import psutil
 from movie_rating.experiments.data import SPLIT_STRATEGIES
 
 ALGORITHM_IDS = ("linear", "xgboost", "svd", "ncf")
+BASELINE_NAMES = {
+    "linear": "Linear Regression",
+    "xgboost": "XGBoost",
+    "svd": "SVD",
+    "ncf": "NCF",
+}
+IMPROVED_NAMES = {
+    "linear": "Linear",
+    "xgboost": "XGBoost",
+    "svd": "SVD",
+    "ncf": "NCF",
+}
 
 
 def utc_now():
@@ -24,6 +36,28 @@ def utc_now():
 
 def valid_run_id(value):
     return bool(re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value))
+
+
+def experiment_run_name(variant, algorithms, sample_size, split_strategy):
+    """Build a readable display name while keeping run IDs safe for filesystem paths."""
+    if variant not in {"baseline", "improved"} or sample_size not in {"250k", "all"}:
+        return None
+    if variant == "improved" and len(algorithms) != 1:
+        return None
+
+    sample_name = "25m" if sample_size == "all" else "250k"
+    split_name = "Moc" if split_strategy == "global_temporal" else "User"
+    vietnam_time = datetime.now(UTC).astimezone(timezone(timedelta(hours=7)))
+    timestamp = vietnam_time.strftime("%d%m%y%H%M%S")
+
+    if variant == "baseline":
+        model_names = "+".join(BASELINE_NAMES[name] for name in algorithms)
+        prefix = model_names
+    else:
+        # The improved-model view selects one algorithm at a time.
+        prefix = f"Improved_{IMPROVED_NAMES[algorithms[0]]}"
+
+    return f"{prefix}_{sample_name}_{split_name}_{timestamp}"
 
 
 def write_json(path, value):
@@ -159,9 +193,9 @@ class ExperimentJobs:
             raise ValueError("Chọn phiên bản và ít nhất một thuật toán hợp lệ.")
         if split_strategy not in SPLIT_STRATEGIES:
             raise ValueError("Unknown temporal split strategy.")
-        if variant == "improved" and "svd" in algorithms and split_strategy != "global_temporal":
+        if variant == "improved" and "svd" in algorithms and split_strategy != "per_user_temporal":
             raise ValueError(
-                "SVD++ genre embeddings require the global_temporal split strategy.")
+                "Improved SVD uses the per_user_temporal 70/15/15 split strategy.")
         algorithms = [name for name in ALGORITHM_IDS if name in algorithms]
         with self.lock:
             for active in self.list_jobs():
@@ -186,6 +220,8 @@ class ExperimentJobs:
             folder = self.root / run_id
             folder.mkdir(parents=True, exist_ok=False)
             job = {"id": run_id, "variant": variant, "algorithms": algorithms,
+                   "name": experiment_run_name(variant, algorithms, sample_size, split_strategy)
+                   or run_id,
                    "max_users": max_users if sample_size is None else None,
                    "sample_size": sample_size, "seed": seed, "refit_85": refit_85,
                    "split_strategy": split_strategy,

@@ -31,9 +31,9 @@ class StartExperiment(BaseModel):
     @model_validator(mode="after")
     def validate_svd_split(self):
         if (self.variant == "improved" and "svd" in self.algorithms
-                and self.split_strategy != "global_temporal"):
+                and self.split_strategy != "per_user_temporal"):
             raise ValueError(
-                "SVD++ genre embeddings require the global_temporal split strategy.")
+                "Improved SVD uses the per_user_temporal 70/15/15 split strategy.")
         return self
 
 
@@ -201,6 +201,7 @@ def experiment_router(settings):
                         "validation": option["validation"],
                         "test": option["test"],
                         "run_id": job["id"],
+                        "run_name": job.get("name", job["id"]),
                         "run_sample_size": "250k" if is_250k else "25m" if is_25m else "legacy",
                         "included_ratings": scope.get("included_ratings"),
                         "split_strategy": actual_strategy,
@@ -221,6 +222,7 @@ def experiment_router(settings):
                             "validation": validation,
                             "test": test,
                             "run_id": job["id"],
+                            "run_name": job.get("name", job["id"]),
                             "run_sample_size": "250k" if is_250k else "25m" if is_25m else "legacy",
                             "included_ratings": scope.get("included_ratings"),
                             "split_strategy": actual_strategy,

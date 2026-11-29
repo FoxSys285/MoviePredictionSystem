@@ -19,7 +19,7 @@ Dự đoán rating (0.5 - 5.0) dữ trên tập dữ liệu MovieLen
 - Bias baseline
 
 ### Chia dữ liệu
-- Chia dữ liệu theo thời gian trên từng User
+- Chia dữ liệu theo thời gian trên từng User (Giải quyết được vấn đề Cold Start: Chưa từng gặp User này khi Train và Valid)
 Ví dụ: User 1 có 100 rating, train: 70, valid: 15, test: 15 và dữ liệu được chia theo thời gian
 
 1. **Trên train 70%:** chạy GridSearchCV 5-fold (MAE + RMSE, refit theo RMSE) để chọn siêu tham số tốt nhất cho từng thuật toán
@@ -136,10 +136,10 @@ $G(i)$ là tập thể loại của phim có embedding đã học, $z_g$ là vec
 
 **Giả thuyết.** Embedding thể loại có thể giảm sai số cho phim ít hoặc chưa có lượt chấm trong dữ liệu huấn luyện.
 
-**Cách kiểm chứng.** Dùng `global_temporal`, dò `factors` và `regularization` bằng 5-fold CV trên Train, sau đó thử $\alpha \in \{0.1, 0.25, 0.5, 1.0\}$ trên Validation. Chọn theo RMSE trung bình của ba cửa sổ Validation, hòa thì ưu tiên MAE; mỗi ứng viên tự chọn số epoch bằng early stopping. So sánh với SVD++ gốc. Báo cáo RMSE, MAE và số lượt chấm trên toàn bộ Test, đồng thời tách nhóm phim chưa có, ít hoặc nhiều lượt chấm trong lịch sử fit cuối cùng. [Giao thức thực nghiệm](project/src/movie_rating/experiments/README.md#phân-tích-sai-số-theo-nhóm)
+**Cách kiểm chứng.** Dùng giao thức `per_user_temporal`: sắp rating theo thời gian riêng trong từng user rồi chia 70% Train, 15% Validation và 15% Test, không gộp mọi user theo một mốc thời gian chung. Dò `factors` và `regularization` bằng 5-fold CV trên Train, sau đó thử $\alpha \in \{0.1, 0.25, 0.5, 1.0\}$ trên Validation. Chọn theo RMSE Validation, hòa thì ưu tiên MAE; mỗi ứng viên tự chọn số epoch bằng early stopping. So sánh với SVD++ gốc. Báo cáo RMSE, MAE và số lượt chấm trên toàn bộ Test, đồng thời tách nhóm phim chưa có, ít hoặc nhiều lượt chấm trong lịch sử fit cuối cùng. [Giao thức thực nghiệm](project/src/movie_rating/experiments/README.md#phân-tích-sai-số-theo-nhóm)
 
 ### Trạng thái thực nghiệm SVD
 
-- Giao diện **Thực nghiệm → Mô hình cải tiến → SVD** chạy Time-Aware Bias, SVD++ và SVD++ kết hợp embedding thể loại. Biến thể embedding yêu cầu `global_temporal`; chọn `alpha` và số epoch bằng Validation. Khi refit trên 85% dữ liệu, mô hình giữ `alpha` và số epoch đã chọn.
+- Giao diện **Thực nghiệm → Mô hình cải tiến → SVD** chạy Time-Aware Bias, SVD++ và SVD++ kết hợp embedding thể loại. SVD cải tiến dùng cách chia theo thời gian trong từng user 70/15/15; chọn `alpha` và số epoch bằng Validation. Khi refit trên 85% dữ liệu, mô hình giữ `alpha` và số epoch đã chọn.
 - Kết quả so sánh RMSE/MAE trên Validation và Test, vẽ điểm CV theo số nhân tố và điểm Validation theo `alpha`, đồng thời hiển thị sai số Test theo nhóm lịch sử rating của phim. Các lượt cũ chưa lưu đường CV hoặc đường `alpha` cần chạy lại để hiện biểu đồ. [Chi tiết triển khai và cách kiểm tra](project/src/movie_rating/experiments/README.md)
 - Ghi nhận kiểm tra trước đây gồm 13 bài kiểm tra hồi quy, build frontend, kiểm tra Chrome ở độ rộng 320–1440 px và một lượt chạy thử trên 10 người dùng với 1.383 lượt chấm. Lượt thử này dùng mẫu nhỏ của MovieLens.

@@ -84,8 +84,8 @@ chọn tham số hoặc chọn phương án.
 nhân tố (`factors`), sắp tăng dần. Ở mỗi số nhân tố, giữ cấu hình có RMSE CV
 thấp nhất và MAE của chính cấu hình đó. Biểu đồ CV theo số nhân tố chỉ dùng điểm
 Train. Với biến thể thể loại, `validation_alpha_curve` lưu điểm lựa chọn theo
-`alpha`; biểu đồ này dùng trung bình RMSE/MAE của ba cửa sổ Validation. Lượt cũ
-chưa lưu các đường này cần chạy lại SVD để hiển thị.
+`alpha`; biểu đồ này dùng RMSE/MAE trên Validation theo giao thức per-user. Lượt
+cũ chưa lưu các đường này cần chạy lại SVD để hiển thị.
 
 - `method="time_aware_bias"`: dự đoán `μ + b_u + a_u dev_u(t) + b_i + b_i,bin(t)
   + p_u · q_i`. `dev_u(t) = sign(d) |d|^time_beta`, với `d` là số năm so với
@@ -108,9 +108,10 @@ chưa lưu các đường này cần chạy lại SVD để hiển thị.
 Lưới mặc định dò `factors` và `regularization` bằng 5-fold CV trên Train với
 `genre_alpha=0.5` cố định. Sau đó huấn luyện lại các ứng viên `genre_alpha` 0.1,
 0.25, 0.5 và 1.0 trên Train; mỗi ứng viên chọn epoch bằng early stopping trên
-Validation. Trọng số thể loại được chọn theo RMSE Validation trung bình của ba
-cửa sổ, hòa thì ưu tiên MAE. Biến thể này chỉ chạy với `global_temporal`; API và
-giao diện thực nghiệm giữ cách chia đó tự động.
+Validation. Trọng số thể loại được chọn theo RMSE trên Validation 15%, hòa thì
+ưu tiên MAE. SVD cải tiến dùng giao thức `per_user_temporal`: chia lịch sử từng
+user theo thời gian thành 70% Train, 15% Validation và 15% Test. API và giao diện
+thực nghiệm áp dụng giao thức này cho SVD cải tiến.
 
 `cohort_metrics.test.groups.movie_history` báo số lượt Test và RMSE/MAE cho
 phim chưa có rating trong lịch sử fit, phim có ít rating và phim có nhiều rating.
@@ -164,8 +165,9 @@ Early stopping chọn epoch/số cây theo RMSE gộp trên toàn bộ Validatio
 Các phim chưa xuất hiện trong lịch sử fit được báo cáo riêng trong
 `cohort_metrics.test.groups.movie_history.unseen`.
 
-Chọn giao thức trong CLI bằng `--split-strategy global_temporal`; mặc định vẫn
-là `per_user_temporal`. Giao diện thực nghiệm có cùng lựa chọn. Refit cuối trên
+Chọn giao thức chung trong CLI bằng `--split-strategy global_temporal`; mặc định
+là `per_user_temporal`. Giao diện thực nghiệm có lựa chọn này cho các mô hình
+khác; SVD cải tiến dùng cố định giao thức per-user 70/15/15. Refit cuối trên
 Train + Validation được bật bằng `--refit-85` hoặc tùy chọn tương ứng trên web.
 So sánh lịch sử chỉ ghép lượt chạy có cùng fingerprint mẫu, giao thức chia và
 chế độ refit, để mọi phương án được chấm trên đúng cùng các dòng Test.
@@ -216,10 +218,10 @@ Trong `project`, chạy:
 .\.venv\Scripts\python.exe -X utf8 -m movie_rating.experiments.run --max-users 1000 --variant both
 ```
 
-Đánh giá cuối theo kỳ thời gian chung và refit 85%:
+Đánh giá cuối theo user 70/15/15 và refit 85%:
 
 ```powershell
-.\.venv\Scripts\python.exe -X utf8 -m movie_rating.experiments.run --max-users 1000 --variant both --refit-85 --split-strategy global_temporal
+.\.venv\Scripts\python.exe -X utf8 -m movie_rating.experiments.run --max-users 1000 --variant both --refit-85 --split-strategy per_user_temporal
 ```
 
 `--max-users 0` chọn toàn bộ dữ liệu. Mẫu được lấy ngẫu nhiên theo user với seed

@@ -303,9 +303,9 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         svd_methods = parameter_grids["svd"].get(
             "method", [method for method, _ in IMPROVEMENT_METHODS["svd"]])
         if "svd_plus_plus_genre" in svd_methods:
-            if split_strategy != "global_temporal":
+            if split_strategy != "per_user_temporal":
                 raise ValueError(
-                    "SVD++ genre embeddings require the global_temporal split strategy.")
+                    "Improved SVD uses the per_user_temporal 70/15/15 split strategy.")
             _svd_genre_alpha_values(parameter_grids["svd"])
     validate_splits(splits, strategy=split_strategy)
     train, validation, test = (splits[name] for name in ("train", "validation", "test"))

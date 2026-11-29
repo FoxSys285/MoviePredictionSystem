@@ -179,7 +179,7 @@ class SVDProtocolTests(unittest.TestCase):
             improvement_method_grids("svd", {"method": ["bad"]})
 
     def test_runner_reports_three_options_and_refits_each_with_selected_epochs(self):
-        splits = split_data(sample_ratings(), strategy="global_temporal")
+        splits = split_data(sample_ratings(), strategy="per_user_temporal")
         grid = {"factors": [2, 3], "epochs": [3], "regularization": [0.02]}
         refits = []
         original = SVDImproved.fit
@@ -225,7 +225,7 @@ class SVDProtocolTests(unittest.TestCase):
                         self.assertAlmostEqual(mae, scores["mae"])
 
     def test_test_targets_do_not_affect_model_selection(self):
-        splits = split_data(sample_ratings(), strategy="global_temporal")
+        splits = split_data(sample_ratings(), strategy="per_user_temporal")
         grid = {"svd": {"factors": [2], "epochs": [2]}}
         first = run_experiment(splits, None, grid, variant="improved", algorithms=["svd"])
         splits["test"] = splits["test"].assign(rating=0.5)

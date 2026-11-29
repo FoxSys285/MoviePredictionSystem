@@ -88,12 +88,14 @@ Mô hình cơ sở có bốn ô chọn dạng nút: Linear Regression, XGBoost, 
 Mô hình cải tiến có dropdown chọn một thuật toán (mặc định Linear Regression)
 và liệt kê bốn phương án: Ridge, Genre Preference, User-Item Bias, và biến thể
 kết hợp Ridge + Genre + User-Item Bias. Chạy Linear Regression sẽ chạy cả bốn
-phương án, dò `alpha` riêng trên 5 fold Train. Chọn SVD hiển thị và chạy hai
-phương án: Time-Aware Bias và SVD++. Mỗi
-phương án SVD dò tham số trên 5 fold Train, chọn epoch bằng Validation và lưu
-RMSE/MAE riêng để so sánh. Hai biểu đồ đường CV RMSE/MAE theo số nhân tố
-(`factors`) hiển thị hai phương án SVD, hỗ trợ phóng to như biểu đồ alpha của
-Linear Regression. Các lượt SVD cũ chưa lưu đường CV cần chạy lại để có biểu đồ.
+phương án, dò `alpha` riêng trên 5 fold Train. Chọn SVD hiển thị và chạy ba
+phương án: Time-Aware Bias, SVD++ và SVD++ kết hợp embedding thể loại. SVD cải tiến
+dùng cách chia theo thời gian riêng trong từng user với tỷ lệ 70/15/15, không dùng
+mốc thời gian chung. Mỗi phương án SVD
+dò tham số trên 5 fold Train, chọn epoch bằng Validation và lưu RMSE/MAE riêng để
+so sánh. Hai biểu đồ đường CV RMSE/MAE theo số nhân tố (`factors`) hiển thị các
+phương án SVD, hỗ trợ phóng to như biểu đồ alpha của Linear Regression. Các lượt
+SVD cũ chưa lưu đường CV cần chạy lại để có biểu đồ.
 XGBoost và NCF cải tiến vẫn bị khoá cho tới khi có
 phương án tương ứng. Lựa
 chọn thuật toán và cỡ mẫu của hai mục được giữ riêng trong lúc chuyển qua lại
@@ -103,14 +105,16 @@ Bên dưới là mô tả MovieLens và bốn CSV. Số rating, user, phim, th�
 đánh giá và mật độ ma trận dùng thống kê từ `/api/v1/dataset`, dùng chung dữ liệu
 đã tải ở ứng dụng.
 Phần quy trình bên dưới mô tả hai cách chia: theo user hoặc theo mốc thời gian
-chung với ba cửa sổ Validation, baseline Global Mean,
+chung với ba cửa sổ Validation; SVD cải tiến cố định cách chia theo user 70/15/15.
+Quy trình cũng gồm baseline Global Mean,
 GridSearchCV 5-fold trên Train, Validation để early stopping/so sánh, tuỳ chọn
 refit 85% và đánh giá Test một lần cho cả bốn mô hình cùng baseline.
 Hai tiêu đề **Bộ dữ liệu sử dụng** và **Chia dữ liệu và quy trình thực nghiệm**
 có nút thu gọn/mở rộng. Nút **Chạy thực nghiệm** bên dưới quy trình khởi chạy
 đúng các thuật toán đang chọn của mục cơ sở hoặc cải tiến; mặc định lấy mẫu tối
-đa 250.000 rating, seed 42, bật refit 85% và dùng cách chia theo user. Có thể
-chọn giao thức chia và tắt refit trước khi chạy. Log thật, thời gian đã chạy và
+đa 250.000 rating, seed 42, bật refit 85% và dùng cách chia theo user. Các mô hình
+có hỗ trợ cho phép chọn giao thức chia và tắt refit trước khi chạy; SVD cải tiến
+luôn chia theo user 70/15/15. Log thật, thời gian đã chạy và
 thanh tiến độ được cập nhật bên dưới. Mã lượt chạy lưu riêng cho từng mục trong
 localStorage, nên tải lại trang hoặc chuyển mục vẫn theo dõi được.
 Mục So sánh và đánh giá đọc tiến độ/kết quả từ API thực nghiệm, hiển thị phạm vi

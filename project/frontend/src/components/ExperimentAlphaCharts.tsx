@@ -80,7 +80,7 @@ export function ExperimentAlphaCharts({ options, parameter = "alpha", source = "
         <h3>{title}</h3>
         <p>{t(parameter === "alpha"
           ? source === "validation"
-            ? "Alpha được chọn theo RMSE trung bình của ba cửa sổ Validation; biểu đồ dùng thang log."
+            ? "Alpha được chọn theo RMSE Validation của giao thức; biểu đồ dùng thang log."
             : "Trung bình 5 fold trên Train; alpha hiển thị theo thang log."
           : "Trung bình 5 fold trên Train; mỗi số nhân tố giữ cấu hình có RMSE CV thấp nhất.")}</p>
       </figcaption>

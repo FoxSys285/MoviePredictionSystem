@@ -19,7 +19,13 @@ from movie_rating.experiments.data import (
     SPLIT_STRATEGIES,
     split_data,
 )
-from movie_rating.experiments.jobs import ALGORITHM_IDS, append_event, valid_run_id, write_json
+from movie_rating.experiments.jobs import (
+    ALGORITHM_IDS,
+    append_event,
+    experiment_run_name,
+    valid_run_id,
+    write_json,
+)
 from movie_rating.settings import load_settings
 
 
@@ -122,7 +128,10 @@ def main():
             parser.error("Queued job does not match this request")
     else:
         folder.mkdir(parents=True, exist_ok=False)
-        job = {"id": run_id, "created_at": datetime.now(UTC).isoformat()}
+        job = {"id": run_id, "created_at": datetime.now(UTC).isoformat(),
+               "name": experiment_run_name(
+                   args.variant, algorithms, args.sample_size, args.split_strategy)
+               or run_id}
     job.update(status="running", stage="data", progress=0, variant=args.variant,
                max_users=args.max_users if args.sample_size is None else None,
                sample_size=args.sample_size, seed=args.seed, algorithms=algorithms,

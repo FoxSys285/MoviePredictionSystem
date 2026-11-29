@@ -24,6 +24,7 @@ type Scope = {
 };
 type Job = {
   id: string;
+  name?: string;
   variant?: "baseline" | "improved" | "both";
   algorithms?: string[];
   sample_size?: "250k" | "all" | null;
@@ -237,7 +238,7 @@ export function ExperimentResults() {
           }} disabled={!jobs?.length}>
             {!jobs?.length && <option value="">{t("Chưa có lượt thực nghiệm")}</option>}
             {jobs?.map((job) => <option key={job.id} value={job.id}>
-              {job.id} · {t(runStatusLabels[job.status])}
+              {job.name || job.id} · {t(runStatusLabels[job.status])}
             </option>)}
           </select>
         </label> : <label>{t("So sánh theo số lượng mẫu")}

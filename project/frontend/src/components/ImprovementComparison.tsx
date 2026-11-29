@@ -30,8 +30,8 @@ export function ImprovementComparison({ mode, options = {}, baselines = [], load
   const ready = winners.filter((item) => item.option).length;
   const optionLabel = (option: ImprovementOptionResult, optionAlgorithm = algorithm) =>
     `${option.name}${optionAlgorithm === "svd" && option.alpha != null
-      ? ` · alpha=${option.alpha.toLocaleString(language === "vi" ? "vi-VN" : "en-US")}` : ""}${option.run_id
-      ? ` · ${option.run_id.slice(0, 20)}` : ""}${showSourceSize && option.included_ratings
+      ? ` · alpha=${option.alpha.toLocaleString(language === "vi" ? "vi-VN" : "en-US")}` : ""}${option.run_name || option.run_id
+      ? ` · ${(option.run_name || option.run_id || "").slice(0, 48)}` : ""}${showSourceSize && option.included_ratings
       ? ` · ${option.included_ratings.toLocaleString(language === "vi" ? "vi-VN" : "en-US")} ${t("Lượt đánh giá")}` : ""}`;
   const prefix = baselines.filter((row) => row.key === "global_mean" || row.key === "bias_baseline"
     || mode === "best" || row.key === `${algorithm}_baseline`);

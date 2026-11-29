@@ -43,7 +43,7 @@ const svdImprovementOptions = [
     description: "Thêm trung bình embedding của các thể loại phim vào vector phim. Mỗi embedding được học từ sai số rating trên Train; trọng số alpha được chọn bằng Validation. Phim mới trong lịch sử rating vẫn dùng được embedding thể loại từ metadata." },
 ] as const;
 
-const svdProtocolNote = "Ba phương án chạy trên cùng bộ chia mốc thời gian chung. Factors và regularization được chọn bằng 5-fold CV trên Train; Validation chọn epoch và alpha cho embedding thể loại. Test chỉ được chấm sau khi đã chốt mô hình.";
+const svdProtocolNote = "Ba phương án dùng chung cách chia theo từng user: 70% Train, 15% Validation và 15% Test theo thời gian. Factors và regularization được chọn bằng 5-fold CV trên Train; Validation chọn epoch và alpha cho embedding thể loại. Test chỉ được chấm sau khi đã chốt mô hình.";
 
 type ModelSection = "baseline" | "improved";
 type AlgorithmId = typeof algorithms[number]["id"];
@@ -182,7 +182,7 @@ export function Experiments({ dataset, datasetLoading }: { dataset: Dataset | nu
         <ExperimentRunner variant={modelSection}
           sampleSize={modelSection === "baseline" ? baselineSampleSize : improvedSampleSize}
           algorithms={modelSection === "baseline" ? baselineAlgorithms : [improvedAlgorithm]}
-          requireGlobalTemporal={modelSection === "improved" && improvedAlgorithm === "svd"}
+          forcePerUserTemporal={modelSection === "improved" && improvedAlgorithm === "svd"}
           disabledReason={modelSection === "improved" && !availableImprovementOptions.length
             ? "Chưa có phương án cải tiến để thực nghiệm." : undefined}
           onBusyChange={onBusyChange} />
