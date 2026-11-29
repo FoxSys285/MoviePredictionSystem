@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from movie_rating.api.accounts import check_origin
 from movie_rating.experiments.jobs import ExperimentJobs, read_events
@@ -27,6 +27,14 @@ class StartExperiment(BaseModel):
         if len(values) != len(set(values)):
             raise ValueError("Mỗi thuật toán chỉ được chọn một lần.")
         return values
+
+    @model_validator(mode="after")
+    def validate_svd_split(self):
+        if (self.variant == "improved" and "svd" in self.algorithms
+                and self.split_strategy != "global_temporal"):
+            raise ValueError(
+                "SVD++ genre embeddings require the global_temporal split strategy.")
+        return self
 
 
 def experiment_router(settings):
@@ -197,7 +205,8 @@ def experiment_router(settings):
                         "included_ratings": scope.get("included_ratings"),
                         "split_strategy": actual_strategy,
                     }
-                    for key in ("alpha", "curve", "factor_curve"):
+                    for key in ("alpha", "curve", "factor_curve", "validation_alpha_curve",
+                                "validation_selection", "alpha_selection"):
                         if key in option:
                             item[key] = option[key]
                     options[algorithm].append(item)

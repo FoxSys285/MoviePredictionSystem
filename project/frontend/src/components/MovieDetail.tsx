@@ -8,6 +8,7 @@ import { MovieArtwork } from "./MovieArtwork";
 import { SectionTitle } from "./ui";
 import { MovieRating } from "./MovieRating";
 import { usePreferences } from "../lib/preferences";
+import { MatplotlibChart } from "./MatplotlibChart";
 
 export function MovieDetail() {
   const { t } = usePreferences();
@@ -30,7 +31,6 @@ export function MovieDetail() {
   }, [movieId, attempt]);
 
   const movie = detail && movieFromRecord(detail);
-  const maxCount = Math.max(1, ...(detail?.rating_distribution.map((bucket) => bucket.count) || []));
   return (
     <main id="main" className="container movie-page">
       <nav className="movie-breadcrumb" aria-label={t("Đường dẫn")}>
@@ -80,15 +80,20 @@ export function MovieDetail() {
             <section className="movie-insight-panel">
               <SectionTitle>{t("Phân bố điểm đánh giá")}</SectionTitle>
               <p className="subtle-note">{t("Số lượt đánh giá ở từng mức điểm trong MovieLens.")}</p>
-              <div className="rating-histogram" role="img" aria-label={`Phân bố ${numberFormat(movie.ratingCount)} lượt đánh giá`}>
-                {detail.rating_distribution.map((bucket) => (
-                  <div className="rating-bar-row" key={bucket.rating}>
-                    <span>{scoreFormat(bucket.rating)} ★</span>
-                    <div className="rating-bar-track"><div style={{ width: `${bucket.count / maxCount * 100}%` }} /></div>
-                    <span>{numberFormat(bucket.count)}</span>
-                  </div>
-                ))}
-              </div>
+              {movie.ratingCount > 0 && detail.rating_distribution.length > 0 && <MatplotlibChart
+                chart={{
+                  kind: "rating_distribution",
+                  ratings: detail.rating_distribution.map((bucket) => ({
+                    rating: bucket.rating,
+                    count: bucket.count,
+                  })),
+                  count_label: t("Lượt đánh giá"),
+                }}
+                alt={t("Biểu đồ phân bố {count} lượt đánh giá theo mức sao", {
+                  count: numberFormat(movie.ratingCount),
+                })}
+                className="rating-histogram"
+              />}
               {!movie.ratingCount && <p className="subtle-note">{t("Phim chưa có lượt đánh giá trong dataset.")}</p>}
             </section>
             <section className="movie-insight-panel">

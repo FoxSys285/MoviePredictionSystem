@@ -88,11 +88,11 @@ Mô hình cơ sở có bốn ô chọn dạng nút: Linear Regression, XGBoost, 
 Mô hình cải tiến có dropdown chọn một thuật toán (mặc định Linear Regression)
 và liệt kê bốn phương án: Ridge, Genre Preference, User-Item Bias, và biến thể
 kết hợp Ridge + Genre + User-Item Bias. Chạy Linear Regression sẽ chạy cả bốn
-phương án, dò `alpha` riêng trên 5 fold Train. Chọn SVD hiển thị và chạy ba
-phương án: Time-Aware Bias, SVD++, và SVD++ with Separate Regularization. Mỗi
+phương án, dò `alpha` riêng trên 5 fold Train. Chọn SVD hiển thị và chạy hai
+phương án: Time-Aware Bias và SVD++. Mỗi
 phương án SVD dò tham số trên 5 fold Train, chọn epoch bằng Validation và lưu
 RMSE/MAE riêng để so sánh. Hai biểu đồ đường CV RMSE/MAE theo số nhân tố
-(`factors`) hiển thị ba phương án SVD, hỗ trợ phóng to như biểu đồ alpha của
+(`factors`) hiển thị hai phương án SVD, hỗ trợ phóng to như biểu đồ alpha của
 Linear Regression. Các lượt SVD cũ chưa lưu đường CV cần chạy lại để có biểu đồ.
 XGBoost và NCF cải tiến vẫn bị khoá cho tới khi có
 phương án tương ứng. Lựa

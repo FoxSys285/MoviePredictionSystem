@@ -626,11 +626,11 @@ option {
 .movie-insight-panel { padding: 25px; background: #0b1119; border: 1px solid #293340; border-radius: 7px; min-width: 0; }
 .movie-insight-panel h3 { font-size: 15px; font-weight: 500; }
 .movie-insight-panel > .subtle-note { margin-top: 14px; line-height: 1.9; }
-.rating-histogram { display: grid; gap: 11px; margin-top: 23px; }
-.rating-bar-row { display: grid; grid-template-columns: 37px minmax(0, 1fr) 65px; align-items: center; gap: 10px; font-size: 10px; color: #b2c0ce; }
-.rating-bar-row > span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
-.rating-bar-track { height: 7px; background: #202b39; border-radius: 4px; overflow: hidden; }
-.rating-bar-track > div { height: 100%; background: linear-gradient(90deg, #ae2234, #ef4357); border-radius: inherit; }
+.rating-histogram { margin-top: 23px; }
+.matplotlib-chart { width: 100%; min-width: 0; }
+.matplotlib-chart img { display: block; width: 100%; height: auto; }
+.matplotlib-chart > p { display: grid; justify-items: start; gap: 10px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.matplotlib-chart-error { color: #fa8798 !important; }
 .movie-tag-list small { display: inline-block; color: #ff8795; margin-left: 10px; }
 .movie-related { margin-top: 45px; }
 .movie-related > .subtle-note { margin-top: 14px; margin-bottom: 22px; }
@@ -643,9 +643,7 @@ option {
 .dataset-facts { display: grid; gap: 15px; margin-top: 22px; }
 .dataset-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 12px; }
 .dataset-facts dd { margin-top: 0; font-size: 10px; }
-.dataset-genre-chart { display: grid; gap: 19px; margin-top: 26px; }
-.dataset-genre-chart > div { display: grid; grid-template-columns: 68px minmax(0, 1fr) 49px; gap: 12px; align-items: center; font-size: 10px; color: #a7b6c4; }
-.dataset-genre-chart b { text-align: right; font-weight: 400; }
+.dataset-genre-chart { margin-top: 26px; }
 .dataset-table-wrap { overflow-x: auto; margin-top: 26px; }
 .dataset-table { width: 100%; border-collapse: collapse; font-size: 11px; text-align: left; line-height: 1.8; }
 .dataset-table th, .dataset-table td { padding: 12px 15px; border-bottom: 1px solid #293340; color: #a7b6c4; }

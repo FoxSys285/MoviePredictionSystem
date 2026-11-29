@@ -28,8 +28,10 @@ export function ImprovementComparison({ mode, options = {}, baselines = [], load
   const candidates = rankedImprovementOptions(options, algorithm);
   const winners = bestImprovementOptions(options);
   const ready = winners.filter((item) => item.option).length;
-  const optionLabel = (option: ImprovementOptionResult) =>
-    `${option.name}${option.run_id ? ` · ${option.run_id.slice(0, 20)}` : ""}${showSourceSize && option.included_ratings
+  const optionLabel = (option: ImprovementOptionResult, optionAlgorithm = algorithm) =>
+    `${option.name}${optionAlgorithm === "svd" && option.alpha != null
+      ? ` · alpha=${option.alpha.toLocaleString(language === "vi" ? "vi-VN" : "en-US")}` : ""}${option.run_id
+      ? ` · ${option.run_id.slice(0, 20)}` : ""}${showSourceSize && option.included_ratings
       ? ` · ${option.included_ratings.toLocaleString(language === "vi" ? "vi-VN" : "en-US")} ${t("Lượt đánh giá")}` : ""}`;
   const prefix = baselines.filter((row) => row.key === "global_mean" || row.key === "bias_baseline"
     || mode === "best" || row.key === `${algorithm}_baseline`);
@@ -37,11 +39,15 @@ export function ImprovementComparison({ mode, options = {}, baselines = [], load
     ? [...prefix, ...candidates.map((option) => ({ ...option, key: `${algorithm}:${option.id}`,
       label: optionLabel(option) }))]
     : [...prefix, ...winners.flatMap((winner) => winner.option ? [{ ...winner.option,
-      key: `${winner.id}:${winner.option.id}`, label: `${winner.name} · ${optionLabel(winner.option)}`,
+      key: `${winner.id}:${winner.option.id}`,
+      label: `${winner.name} · ${optionLabel(winner.option, winner.id)}`,
     }] : [])];
   const best = mode === "options" ? candidates[0] : winners.flatMap((winner) => winner.option
     ? [{ ...winner.option, id: `${winner.id}:${winner.option.id}` }] : []).sort((left, right) =>
-    left.validation.rmse - right.validation.rmse || left.validation.mae - right.validation.mae)[0];
+    (left.validation_selection || left.validation).rmse
+      - (right.validation_selection || right.validation).rmse
+    || (left.validation_selection || left.validation).mae
+      - (right.validation_selection || right.validation).mae)[0];
   const bestKey = best && (mode === "options" ? `${algorithm}:${best.id}` : best.id);
   const canCompare = mode === "options" ? candidates.length > 0 : ready > 0;
   const metric = (value: number) => value.toLocaleString(language === "vi" ? "vi-VN" : "en-US", {
@@ -55,7 +61,7 @@ export function ImprovementComparison({ mode, options = {}, baselines = [], load
       <p>{t(mode === "options"
         ? "So sánh các phương án cải tiến của thuật toán đã chọn trong lịch sử theo phạm vi mẫu."
         : "Tự chọn phương án tốt nhất của từng thuật toán trong lịch sử theo phạm vi mẫu đã chọn.")}</p>
-      <p>{t("Chọn theo RMSE Validation thấp nhất; nếu bằng nhau, ưu tiên MAE Validation thấp hơn. Test chỉ dùng để báo cáo.")}</p>
+      <p>{t("Chọn theo RMSE Validation dùng trong giao thức; nếu bằng nhau, ưu tiên MAE. Test chỉ dùng để báo cáo.")}</p>
       {!loading && <p className="experiment-comparison-readiness">
         {t("Đã tìm thấy {count} lượt thực nghiệm phù hợp.", { count: historyRunCount })}
       </p>}
@@ -75,7 +81,8 @@ export function ImprovementComparison({ mode, options = {}, baselines = [], load
           <h4>{winner.name}</h4>
           <p>{loading ? t("Đang tải kết quả thực nghiệm...") : winner.option ? optionLabel(winner.option)
             : t("Chưa có kết quả phương án cải tiến")}</p>
-          {!loading && winner.option && <small>Validation RMSE: {metric(winner.option.validation.rmse)}
+          {!loading && winner.option && <small>Validation RMSE: {metric(
+            (winner.option.validation_selection || winner.option.validation).rmse)}
           </small>}
         </div>)}
       </div>
@@ -87,9 +94,14 @@ export function ImprovementComparison({ mode, options = {}, baselines = [], load
           showBaselineComparisons={showBaselineComparisons} showBaselineSummary={showBaselineSummary} />
         {mode === "options" && algorithm === "linear"
           && <ExperimentAlphaCharts options={candidates} />}
-        {mode === "options" && algorithm === "svd" && (candidates.some((option) => option.factor_curve?.length)
-          ? <ExperimentAlphaCharts key="svd" options={candidates} parameter="factors" />
-          : <p role="status">{t("Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại SVD để hiển thị biểu đồ đường.")}</p>)}
+        {mode === "options" && algorithm === "svd" && <>
+          {candidates.some((option) => option.factor_curve?.length)
+            ? <ExperimentAlphaCharts key="svd-factors" options={candidates} parameter="factors" />
+            : <p role="status">{t("Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại SVD để hiển thị biểu đồ đường.")}</p>}
+          {candidates.some((option) => option.validation_alpha_curve?.length)
+            && <ExperimentAlphaCharts key="svd-alpha" options={candidates.filter((option) =>
+              option.validation_alpha_curve?.length)} parameter="alpha" source="validation" />}
+        </>}
       </>
       : <div className="experiment-improvement-empty" role="status">
         <p>{t(mode === "options"

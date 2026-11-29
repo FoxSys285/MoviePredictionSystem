@@ -10,7 +10,7 @@ type SplitStrategy = "per_user_temporal" | "global_temporal";
 type Job = {
   id: string; variant: string; status: "queued" | "running" | "completed" | "failed";
   progress: number; stage: string; message: string; created_at: string; completed_at?: string;
-  algorithms?: string[];
+  algorithms?: string[]; split_strategy?: SplitStrategy;
 };
 type LogEvent = { time: string; stage: string; message: string; cursor: number };
 type Logs = { entries: LogEvent[]; next_cursor: number; has_more: boolean; reset: boolean };
@@ -47,9 +47,10 @@ function duration(milliseconds: number) {
     .map((value) => String(value).padStart(2, "0")).join(":");
 }
 
-export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange, disabledReason }: {
+export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange, disabledReason,
+  requireGlobalTemporal = false }: {
   variant: Variant; sampleSize: SampleSize; algorithms: string[]; onBusyChange: (variant: Variant, busy: boolean) => void;
-  disabledReason?: string;
+  disabledReason?: string; requireGlobalTemporal?: boolean;
 }) {
   const { t, language } = usePreferences();
   const [params, setParams] = useSearchParams();
@@ -60,6 +61,7 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
   const [submitting, setSubmitting] = useState(false);
   const [refit85, setRefit85] = useState(savedRefit85);
   const [splitStrategy, setSplitStrategy] = useState<SplitStrategy>(savedSplitStrategy);
+  const effectiveSplitStrategy: SplitStrategy = requireGlobalTemporal ? "global_temporal" : splitStrategy;
   const [now, setNow] = useState(Date.now());
   const logElement = useRef<HTMLDivElement>(null);
   const followLog = useRef(true);
@@ -77,6 +79,17 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [busy]);
+
+  useEffect(() => {
+    if (!busy) return;
+    const confirmClose = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      // Modern browsers show their own confirmation copy; older browsers may use this text.
+      event.returnValue = t("Thực nghiệm đang chạy. Bạn có chắc chắn muốn đóng trang không?");
+    };
+    window.addEventListener("beforeunload", confirmClose);
+    return () => window.removeEventListener("beforeunload", confirmClose);
+  }, [busy, t]);
 
   useEffect(() => {
     if (!runId) return;
@@ -130,14 +143,14 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
     try {
       const data = await api<Job>("/experiments/runs", {
         method: "POST", body: JSON.stringify({ variant, algorithms, sample_size: sampleSize, seed: 42,
-          refit_85: refit85, split_strategy: splitStrategy }),
+          refit_85: refit85, split_strategy: effectiveSplitStrategy }),
       });
       // A navigation can unmount this pane while the server starts its worker.
       remember(variant, data.id);
       if (!mounted.current) return;
       setJob(data);
       setRunId(data.id);
-      setParams({ section: variant, run: data.id }, { replace: true });
+      setParams({ section: variant, run: data.id, split_strategy: effectiveSplitStrategy }, { replace: true });
       setNow(Date.now());
     } catch (cause) {
       if (mounted.current) setError((cause as Error).message);
@@ -154,7 +167,7 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
   return <section className="experiment-runner" aria-label={t("Chạy thực nghiệm")}>
     <div className="experiment-run-settings">
       <label>{t("Cách chia dữ liệu")}
-        <select value={splitStrategy} disabled={busy} onChange={(event) => {
+        <select value={effectiveSplitStrategy} disabled={busy || requireGlobalTemporal} onChange={(event) => {
           const value = event.target.value as SplitStrategy;
           setSplitStrategy(value);
           try { localStorage.setItem("movie-experiment-split-strategy", value); } catch { /* Settings remain usable without storage. */ }
@@ -163,6 +176,7 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
           <option value="global_temporal">{t("Mốc thời gian chung · 3 cửa sổ Validation")}</option>
         </select>
       </label>
+      {requireGlobalTemporal && <small>{t("SVD++ + embedding thể loại yêu cầu chia theo mốc thời gian chung.")}</small>}
       <label className="experiment-refit-option">
         <input type="checkbox" checked={refit85} disabled={busy}
           onChange={(event) => {
@@ -201,7 +215,9 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
           <time dateTime={entry.time}>{clock(entry.time)}</time><span>{entry.message}</span>
         </div>) : <p>{t("Đang chờ log từ tiến trình thực nghiệm...")}</p>}
       </div>
-      {job?.status === "completed" && <Link className="button button-outline" to={`?section=evaluation&run=${job.id}`}>{t("Xem kết quả thực nghiệm")}</Link>}
+      {job?.status === "completed" && <Link className="button button-outline"
+        to={`?section=evaluation&run=${job.id}&split_strategy=${job.split_strategy || effectiveSplitStrategy}`}>
+        {t("Xem kết quả thực nghiệm")}</Link>}
     </div>}
   </section>;
 }

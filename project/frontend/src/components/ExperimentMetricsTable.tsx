@@ -47,10 +47,17 @@ export function ExperimentMetricsTable({ rows, bestKey, labelTitle = "Mô hình"
     <div className="experiment-result-table-wrap" tabIndex={0} aria-label={t("Bảng kết quả thực nghiệm")}>
       {includeBaselineSummary && baselineRows.length > 0 && <div className="experiment-baseline-summary"
         role="group" aria-label={t("Chỉ số baseline")}>
-        {baselineRows.map((row) => <div className="experiment-baseline-summary-item" key={row.key}>
+        {baselineRows.map((row) => <div
+          className={`experiment-baseline-summary-item ${row.key === "global_mean" ? "is-global-mean" : "is-bias-baseline"}`}
+          key={row.key}>
           <strong>{row.label}</strong>
-          <span>Validation RMSE {metric(row.validation.rmse)} · MAE {metric(row.validation.mae)}</span>
-          <span>Test RMSE {metric(row.test.rmse)} · MAE {metric(row.test.mae)}</span>
+          <table className="experiment-baseline-metrics" aria-label={`${row.label} · ${t("Chỉ số baseline")}`}>
+            <thead><tr><th scope="col" /><th scope="col">RMSE</th><th scope="col">MAE</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Validation</th><td>{metric(row.validation.rmse)}</td><td>{metric(row.validation.mae)}</td></tr>
+              <tr><th scope="row">Test</th><td>{metric(row.test.rmse)}</td><td>{metric(row.test.mae)}</td></tr>
+            </tbody>
+          </table>
         </div>)}
       </div>}
       <table className={`experiment-result-table${biasBaseline && (showBaselineComparisons || showSingleBiasComparison)

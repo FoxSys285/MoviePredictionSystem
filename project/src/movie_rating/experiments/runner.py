@@ -11,6 +11,7 @@ from sklearn.model_selection import GridSearchCV, ParameterGrid
 from sklearn.utils.validation import check_is_fitted
 
 from movie_rating.experiments.algorithms import ALGORITHM_REGISTRY, build_algorithm
+from movie_rating.experiments.algorithms.svd.improved import SVD_GENRE_ALPHA_VALUES
 from movie_rating.experiments.baseline import BiasBaseline, GlobalMeanBaseline
 from movie_rating.experiments.config import (
     IMPROVEMENT_METHODS,
@@ -117,6 +118,25 @@ def _selection_score(overall, window_scores):
         metric: float(np.mean([scores[metric] for scores in window_scores.values()]))
         for metric in ("rmse", "mae")
     }
+
+
+def _svd_genre_alpha_values(parameter_grid):
+    """Validate weights that are selected with outer Validation, after Train CV."""
+    values = parameter_grid.get("genre_alpha", SVD_GENRE_ALPHA_VALUES)
+    if isinstance(values, (str, bytes)):
+        raise ValueError("SVD genre_alpha must be a nonempty list of positive numbers.")
+    try:
+        raw_values = list(values)
+        if any(isinstance(value, (bool, np.bool_)) for value in raw_values):
+            raise ValueError("SVD genre_alpha values must be numeric, not boolean.")
+        alphas = [float(value) for value in raw_values]
+    except (TypeError, ValueError) as error:
+        raise ValueError("SVD genre_alpha must be a nonempty list of positive numbers.") from error
+    if not alphas or not np.isfinite(alphas).all() or any(alpha <= 0 for alpha in alphas):
+        raise ValueError("SVD genre_alpha values must be finite and greater than zero.")
+    if len(alphas) != len(set(alphas)):
+        raise ValueError("SVD genre_alpha values must be unique.")
+    return sorted(alphas)
 
 
 def _cohort_setup(history, movies):
@@ -279,6 +299,14 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             "strategy", "per_user_temporal")
     if split_strategy not in SPLIT_STRATEGIES:
         raise ValueError(f"Unknown split strategy: {split_strategy}")
+    if variant == "improved" and "svd" in chosen:
+        svd_methods = parameter_grids["svd"].get(
+            "method", [method for method, _ in IMPROVEMENT_METHODS["svd"]])
+        if "svd_plus_plus_genre" in svd_methods:
+            if split_strategy != "global_temporal":
+                raise ValueError(
+                    "SVD++ genre embeddings require the global_temporal split strategy.")
+            _svd_genre_alpha_values(parameter_grids["svd"])
     validate_splits(splits, strategy=split_strategy)
     train, validation, test = (splits[name] for name in ("train", "validation", "test"))
     cv = make_cv_folds(train, strategy=split_strategy)
@@ -321,6 +349,90 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                 parameters = dict(search.best_params_["parameters"])
                 index = search.best_index_
                 model = search.best_estimator_.model_
+                if algorithm == "svd" and method == "svd_plus_plus_genre":
+                    cv_result = _cv_metrics(search, index)
+                    cv_parameters = dict(parameters)
+                    factor_curve = _parameter_curve(search, "factors", model.defaults["factors"])
+                    del model
+                    del search
+                    selected_alpha = None
+                    selected_alpha_model = None
+                    alpha_curve = []
+                    for alpha in _svd_genre_alpha_values(parameter_grids[algorithm]):
+                        candidate_parameters = {**parameters, "genre_alpha": alpha}
+                        candidate = build_algorithm(algorithm, variant, **candidate_parameters)
+                        if report is not None:
+                            report(f"validation:{algorithm}",
+                                   f"Validation alpha={alpha:g}: {name}")
+                            candidate.report = lambda message, key=algorithm: report(
+                                f"validation:{key}", message)
+                        candidate.fit_with_validation(train, validation, movies)
+                        candidate_count = getattr(candidate, "best_iterations_", None)
+                        if (not isinstance(candidate_count, Integral)
+                                or isinstance(candidate_count, bool) or candidate_count < 1
+                                or not candidate.iteration_parameter):
+                            raise ValueError(
+                                f"{name} must expose a positive best_iterations_ count.")
+                        candidate_metrics = _score(candidate, validation)
+                        candidate_windows = _validation_window_scores(
+                            candidate, validation, validation_windows)
+                        candidate_selection = _selection_score(
+                            candidate_metrics, candidate_windows)
+                        alpha_curve.append({
+                            "alpha": alpha,
+                            "rmse": candidate_selection["rmse"],
+                            "mae": candidate_selection["mae"],
+                        })
+                        candidate_key = (candidate_selection["rmse"],
+                                         candidate_selection["mae"], alpha)
+                        selected_key = ((selected_alpha["selection"]["rmse"],
+                                         selected_alpha["selection"]["mae"],
+                                         selected_alpha["alpha"])
+                                        if selected_alpha is not None else None)
+                        if selected_key is None or candidate_key < selected_key:
+                            selected_alpha = {
+                                "alpha": alpha,
+                                "validation": candidate_metrics,
+                                "validation_windows": candidate_windows,
+                                "selection": candidate_selection,
+                                "best_iterations": int(candidate_count),
+                            }
+                            selected_alpha_model = candidate
+                    del candidate
+                    model = selected_alpha_model
+                    metrics = selected_alpha["validation"]
+                    window_scores = selected_alpha["validation_windows"]
+                    parameters = {**parameters, "genre_alpha": selected_alpha["alpha"]}
+                    final_option_parameters = {
+                        **parameters, model.iteration_parameter: selected_alpha["best_iterations"]
+                    }
+                    method_results.append({
+                        "id": method,
+                        "name": name,
+                        "validation": metrics,
+                        "validation_windows": window_scores,
+                        "validation_selection": selected_alpha["selection"],
+                        "test": None,
+                        "cv": cv_result,
+                        "cv_parameters": cv_parameters,
+                        "parameters": parameters,
+                        "final_parameters": final_option_parameters,
+                        "alpha": float(selected_alpha["alpha"]),
+                        "alpha_selection": "validation",
+                        "validation_alpha_curve": alpha_curve,
+                        "factor_curve": factor_curve,
+                        "best_iterations": selected_alpha["best_iterations"],
+                        "learning_curve": model.learning_curve_,
+                    })
+                    validation_window_metrics[f"option:{algorithm}:{method}"] = window_scores
+                    option_selection[method] = selected_alpha["selection"]
+                    option_models[algorithm][method] = model
+                    option_parameters[algorithm][method] = final_option_parameters
+                    if report is not None:
+                        report(f"search:{algorithm}",
+                               f"{name}: Validation selected alpha={selected_alpha['alpha']:g}; "
+                               f"Validation {metrics}")
+                    continue
                 final_option_parameters = dict(parameters)
                 count = None
                 if model.supports_early_stopping:
@@ -336,8 +448,9 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                     final_option_parameters[model.iteration_parameter] = int(count)
                 metrics = _score(model, validation)
                 window_scores = _validation_window_scores(model, validation, validation_windows)
+                method_selection = _selection_score(metrics, window_scores)
                 validation_window_metrics[f"option:{algorithm}:{method}"] = window_scores
-                option_selection[method] = _selection_score(metrics, window_scores)
+                option_selection[method] = method_selection
                 option_models[algorithm][method] = model
                 option_parameters[algorithm][method] = final_option_parameters
                 method_results.append({
@@ -345,6 +458,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                     "name": name,
                     "validation": metrics,
                     "validation_windows": window_scores,
+                    "validation_selection": method_selection,
                     "test": None,
                     "cv": _cv_metrics(search, index),
                     "parameters": parameters,

@@ -172,14 +172,14 @@ class SVDProtocolTests(unittest.TestCase):
         methods = improvement_method_grids("svd", grid)
         self.assertEqual(len(methods), 3)
         for method, _, parameters in methods:
-            self.assertEqual("reg_implicit" in parameters, method == "separate_regularization")
-            self.assertEqual("regularization" in parameters, method != "separate_regularization")
+            self.assertNotIn("reg_implicit", parameters)
+            self.assertIn("regularization", parameters)
             self.assertEqual("time_bins" in parameters, method == "time_aware_bias")
         with self.assertRaises(ValueError):
             improvement_method_grids("svd", {"method": ["bad"]})
 
     def test_runner_reports_three_options_and_refits_each_with_selected_epochs(self):
-        splits = split_data(sample_ratings())
+        splits = split_data(sample_ratings(), strategy="global_temporal")
         grid = {"factors": [2, 3], "epochs": [3], "regularization": [0.02]}
         refits = []
         original = SVDImproved.fit
@@ -225,7 +225,7 @@ class SVDProtocolTests(unittest.TestCase):
                         self.assertAlmostEqual(mae, scores["mae"])
 
     def test_test_targets_do_not_affect_model_selection(self):
-        splits = split_data(sample_ratings())
+        splits = split_data(sample_ratings(), strategy="global_temporal")
         grid = {"svd": {"factors": [2], "epochs": [2]}}
         first = run_experiment(splits, None, grid, variant="improved", algorithms=["svd"])
         splits["test"] = splits["test"].assign(rating=0.5)

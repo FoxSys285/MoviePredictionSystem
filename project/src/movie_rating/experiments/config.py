@@ -4,6 +4,7 @@ from copy import deepcopy
 
 from movie_rating.experiments.algorithms.linear_regression import LINEAR_IMPROVEMENT_METHODS
 from movie_rating.experiments.algorithms.svd import SVD_IMPROVEMENT_METHODS
+from movie_rating.experiments.algorithms.svd.improved import SVD_GENRE_ALPHA_VALUES
 
 IMPROVEMENT_METHODS = {"linear": LINEAR_IMPROVEMENT_METHODS, "svd": SVD_IMPROVEMENT_METHODS}
 
@@ -23,8 +24,7 @@ IMPROVED_GRIDS = {
     "svd": {"method": [method for method, _ in SVD_IMPROVEMENT_METHODS],
             "factors": [32, 64], "regularization": [0.02, 0.05], "epochs": [20],
             "time_bins": [20, 40], "time_beta": [0.4],
-            "reg_bias": [0.005, 0.02], "reg_factors": [0.02, 0.05],
-            "reg_implicit": [0.02, 0.05]},
+            "genre_alpha": list(SVD_GENRE_ALPHA_VALUES)},
     "ncf": {"factors": [16, 32], "dropout": [0.1, 0.2], "epochs": [15]},
 }
 
@@ -49,13 +49,10 @@ def improvement_method_grids(algorithm, parameter_grid):
             continue
         grid = {**parameter_grid, "method": [method]}
         if algorithm == "svd":
+            # Genre weight is selected on outer Validation, not by Train CV.
+            grid.pop("genre_alpha", None)
             if method != "time_aware_bias":
                 for key in ("time_bins", "time_beta"):
                     grid.pop(key, None)
-            if method != "separate_regularization":
-                for key in ("reg_bias", "reg_factors", "reg_implicit"):
-                    grid.pop(key, None)
-            else:
-                grid.pop("regularization", None)
         result.append((method, name, grid))
     return result

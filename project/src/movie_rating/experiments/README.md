@@ -15,7 +15,7 @@ early stopping cần thiết cho bộ điều phối.
 |---|---|---|
 | Linear Regression | StandardScaler + OLS trên thống kê lịch sử | Bốn lựa chọn: Ridge L2, sở thích thể loại/năm, bias user-phim sparse + Ridge, và kết hợp thể loại với bias user-phim |
 | XGBoost | Histogram boosting trên thống kê lịch sử | Thêm đặc trưng nội dung/sở thích, subsampling và regularization |
-| SVD | Global mean + bias user/phim + tích nhân tố ẩn, học SGD | Ba phương án: Time-Aware Bias, SVD++, SVD++ với điều chuẩn riêng |
+| SVD | Global mean + bias user/phim + tích nhân tố ẩn, học SGD | Ba phương án: Time-Aware Bias, SVD++, và SVD++ kết hợp embedding thể loại |
 | NCF | Embedding user/phim + MLP, MSE/AdamW | Thêm nhánh tích embedding, MLP sâu hơn, dropout và khởi tạo bias |
 
 Đánh giá hiệu quả từng biến thể bằng Validation/Test. Thống kê đặc trưng được
@@ -73,19 +73,19 @@ thích thể loại đã chuẩn hóa. Kết quả lưu MAE/RMSE CV theo từng 
 biểu đồ đường. Validation so sánh bốn phương án, còn Test chỉ chấm từng phương án
 sau khi đã chốt tham số.
 
-SVD cải tiến chạy ba GridSearchCV riêng trên cùng năm fold Train, rồi early
-stopping riêng từng phương án bằng Validation. Chọn phương án theo RMSE
-Validation, hòa thì chọn MAE thấp hơn. `improvement_options.svd` lưu tham số CV,
-tham số refit, số epoch tốt nhất, đường học và RMSE/MAE Validation/Test của từng
-phương án. Refit 85% dùng đúng số epoch đã chốt cho từng phương án; Test không
-tham gia chọn tham số hoặc chọn phương án.
+SVD cải tiến chạy một GridSearchCV riêng cho từng phương án trên cùng năm fold
+Train, rồi early stopping bằng Validation. Chọn phương án theo RMSE Validation,
+hòa thì chọn MAE thấp hơn. `improvement_options.svd` lưu tham số CV, tham số
+refit, số epoch tốt nhất, đường học và RMSE/MAE Validation/Test của từng phương
+án. Refit 85% dùng đúng số epoch đã chốt cho từng phương án; Test không tham gia
+chọn tham số hoặc chọn phương án.
 
 `improvement_options.svd[].factor_curve` lưu điểm RMSE/MAE CV theo từng số
 nhân tố (`factors`), sắp tăng dần. Ở mỗi số nhân tố, giữ cấu hình có RMSE CV
-thấp nhất và MAE của chính cấu hình đó. Giao diện vẽ hai biểu đồ đường so sánh
-ba phương án theo số nhân tố, hỗ trợ phóng to như biểu đồ alpha của Linear
-Regression. Dữ liệu biểu đồ chỉ lấy từ CV trên Train. Lượt cũ chưa lưu
-`factor_curve` cần chạy lại SVD để có biểu đồ.
+thấp nhất và MAE của chính cấu hình đó. Biểu đồ CV theo số nhân tố chỉ dùng điểm
+Train. Với biến thể thể loại, `validation_alpha_curve` lưu điểm lựa chọn theo
+`alpha`; biểu đồ này dùng trung bình RMSE/MAE của ba cửa sổ Validation. Lượt cũ
+chưa lưu các đường này cần chạy lại SVD để hiển thị.
 
 - `method="time_aware_bias"`: dự đoán `μ + b_u + a_u dev_u(t) + b_i + b_i,bin(t)
   + p_u · q_i`. `dev_u(t) = sign(d) |d|^time_beta`, với `d` là số năm so với
@@ -98,10 +98,24 @@ Regression. Dữ liệu biểu đồ chỉ lấy từ CV trên Train. Lượt c�
   |N(u)|^(-1/2) Σ y_j)`. `N(u)` là tập phim duy nhất trong Train của mỗi fold;
   Validation/Test không bổ sung lịch sử. Một hệ số `regularization` phạt cả bias,
   nhân tố ẩn và vector ngầm. User mới dự đoán bằng `μ + b_i`; phim mới giữ `μ + b_u`.
-- `method="separate_regularization"`: cùng công thức SVD++, dùng `reg_bias`,
-  `reg_factors`, `reg_implicit` riêng. `bias_regularization` vẫn chỉ là mức phạt
-  khởi tạo bias tùy chọn, không phải `reg_bias` của SGD. Lưới mặc định bỏ các
-  tham số không dùng ở mỗi phương án, tránh fit lặp cấu hình tương đương.
+- `method="svd_plus_plus_genre"`: dự đoán `μ + b_u + b_i +
+  (p_u + |N(u)|^(-1/2) Σ y_j) · (q_i + α mean(z_g, g ∈ G(i)))`. Embedding thể
+  loại học từ sai số rating, được regularize như nhân tố ẩn. Chỉ các thể loại có
+  phim trong Train mới có embedding; metadata thể loại tĩnh có thể cung cấp vector
+  cho phim chưa có rating. Với phim không có thể loại đã học, phần bổ sung bằng 0.
+  User mới vẫn chỉ dùng global mean và bias phim.
+
+Lưới mặc định dò `factors` và `regularization` bằng 5-fold CV trên Train với
+`genre_alpha=0.5` cố định. Sau đó huấn luyện lại các ứng viên `genre_alpha` 0.1,
+0.25, 0.5 và 1.0 trên Train; mỗi ứng viên chọn epoch bằng early stopping trên
+Validation. Trọng số thể loại được chọn theo RMSE Validation trung bình của ba
+cửa sổ, hòa thì ưu tiên MAE. Biến thể này chỉ chạy với `global_temporal`; API và
+giao diện thực nghiệm giữ cách chia đó tự động.
+
+`cohort_metrics.test.groups.movie_history` báo số lượt Test và RMSE/MAE cho
+phim chưa có rating trong lịch sử fit, phim có ít rating và phim có nhiều rating.
+Khi refit 85%, các nhóm được tính lại từ Train + Validation. Giao diện kết quả
+hiển thị các nhóm này cho SVD++ kết hợp embedding thể loại.
 
 SVD++ dùng SGD theo nhóm user, xáo trộn thứ tự user mỗi epoch và xáo trộn các
 rating trong từng nhóm khi khởi tạo. Cập nhật `y_j` được trì hoãn bằng phép biến

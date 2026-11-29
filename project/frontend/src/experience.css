@@ -98,13 +98,6 @@ html { scroll-behavior: smooth; scrollbar-color: #8f3546 #080d13; }
 .theater-photo { overflow: hidden; }
 .theater-photo img { transition: transform .8s; }
 .theater-photo:hover img { transform: scale(1.025); }
-.rating-bar-row { transition: color .2s; }
-.rating-bar-row:hover { color: #ffe1c2; }
-.rating-bar-row:hover .rating-bar-track { background: #3b2b3e; }
-.rating-bar-track > div { transform-origin: left; }
-.movie-insight-panel[data-reveal="visible"] .rating-bar-track > div { animation: bar-arrive .85s cubic-bezier(.2,.7,.2,1) both; }
-@keyframes bar-arrive { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-
 [data-reveal="pending"] { opacity: 0; }
 [data-reveal="pending"]:focus-within { opacity: 1; }
 [data-reveal="visible"] { animation: content-arrive .65s cubic-bezier(.2,.7,.2,1) both; }

@@ -17,6 +17,9 @@ export type ImprovementOptionResult = {
   validation: ExperimentMetrics;
   test: ExperimentMetrics;
   curve?: { alpha: number; rmse: number; mae: number }[];
+  validation_alpha_curve?: { alpha: number; rmse: number; mae: number }[];
+  validation_selection?: ExperimentMetrics;
+  alpha_selection?: "validation";
   factor_curve?: { factors: number; rmse: number; mae: number }[];
 };
 // Only explicit option results from the selected run belong here. Legacy flat
@@ -27,17 +30,24 @@ function validMetrics(metrics: ExperimentMetrics | undefined) {
   return metrics && [metrics.rmse, metrics.mae].every((value) => Number.isFinite(value) && value >= 0);
 }
 
+function selectionMetrics(option: ImprovementOptionResult) {
+  return option.validation_selection || option.validation;
+}
+
 export function rankedImprovementOptions(options: ImprovementOptionResults, algorithm: ImprovementAlgorithm) {
   const seen = new Set<string>();
   return (options[algorithm] || []).filter((option) => {
     if (!option || typeof option.id !== "string" || !option.id.trim()
+      || (algorithm === "svd" && option.id === "separate_regularization")
       || typeof option.name !== "string" || !option.name.trim()
       || (algorithm === "linear" && (!Number.isFinite(option.alpha) || option.alpha! <= 0))
+      || (option.validation_selection != null && !validMetrics(option.validation_selection))
       || !validMetrics(option.validation) || !validMetrics(option.test) || seen.has(option.id)) return false;
     seen.add(option.id);
     return true;
-  }).sort((left, right) => left.validation.rmse - right.validation.rmse
-    || left.validation.mae - right.validation.mae || left.id.localeCompare(right.id, "en"));
+  }).sort((left, right) => selectionMetrics(left).rmse - selectionMetrics(right).rmse
+    || selectionMetrics(left).mae - selectionMetrics(right).mae
+    || left.id.localeCompare(right.id, "en"));
 }
 
 export function bestImprovementOptions(options: ImprovementOptionResults) {

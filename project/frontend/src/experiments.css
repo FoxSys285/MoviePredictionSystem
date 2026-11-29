@@ -217,34 +217,28 @@ html[data-theme="light"] .experiment-log .is-error { color: #b71d3a; }
 .experiment-comparison-winner h4 { margin: 0; font-size: 15px; font-weight: 600; }
 .experiment-comparison-winner p, .experiment-comparison-winner small { display: block; margin-top: 10px; font-size: 13px; line-height: 1.8; color: var(--muted); overflow-wrap: anywhere; }
 .experiment-metrics { display: grid; gap: 24px; min-width: 0; }
+.experiment-cohort-results { display: grid; gap: 12px; min-width: 0; }
+.experiment-cohort-results h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.6; }
 .experiment-alpha-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; min-width: 0; }
 .experiment-alpha-chart { min-width: 0; margin: 0; padding: 18px; border: 1px solid #293340; border-radius: 6px; background: #101923; }
 .experiment-alpha-chart figcaption h3 { margin: 0; font-size: 16px; font-weight: 600; }
 .experiment-alpha-chart figcaption p { margin: 8px 0 14px; color: var(--muted); font-size: 12px; line-height: 1.7; }
-.experiment-alpha-expand { position: relative; display: block; width: 100%; padding: 0; border: 0; color: inherit; background: transparent; text-align: left; cursor: zoom-in; }
-.experiment-alpha-expand:focus-visible { outline: 2px solid var(--red); outline-offset: 4px; border-radius: 4px; }
-.experiment-alpha-expand > span { position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 9px; border: 1px solid #65717e; border-radius: 5px; color: #fff; background: #101923e8; font-size: 11px; opacity: .86; transition: opacity .16s, transform .16s; }
-.experiment-alpha-expand:hover > span, .experiment-alpha-expand:focus-visible > span { opacity: 1; transform: translateY(0); }
+.experiment-alpha-plot-frame { position: relative; min-width: 0; }
+.experiment-alpha-zoom { position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 7px 9px; border: 1px solid #65717e; border-radius: 5px; color: #fff; background: #101923e8; font-size: 11px; opacity: .86; cursor: zoom-in; transition: opacity .16s, transform .16s; }
+.experiment-alpha-zoom:hover, .experiment-alpha-zoom:focus-visible { opacity: 1; transform: translateY(-1px); }
+.experiment-alpha-zoom:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
 dialog.experiment-alpha-dialog { width: min(1100px, calc(100% - 32px)); }
 .experiment-alpha-chart.is-expanded { padding: 28px; border: 0; background: transparent; }
 .experiment-alpha-chart.is-expanded figcaption h3 { font-size: 21px; }
 .experiment-alpha-chart.is-expanded figcaption p { font-size: 14px; }
 .experiment-alpha-chart.is-expanded .experiment-alpha-legend button { font-size: 13px; }
-.experiment-alpha-chart.is-expanded .experiment-alpha-tick { font-size: 12px; }
-.experiment-alpha-chart.is-expanded .experiment-alpha-label { font-size: 14px; }
 .experiment-alpha-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px; }
 .experiment-alpha-legend button { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 4px 0; border: 0; color: var(--muted); background: transparent; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.experiment-alpha-legend button svg { width: 30px; height: 16px; flex: 0 0 auto; }
+.experiment-alpha-swatch { display: block; width: 30px; height: 0; border-top: 2.5px solid currentColor; flex: 0 0 auto; }
 .experiment-alpha-legend button:hover { color: inherit; }
 .experiment-alpha-legend button:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; border-radius: 3px; }
 .experiment-alpha-legend button[aria-pressed="false"] { opacity: .5; text-decoration: line-through; }
 .experiment-alpha-overlap { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.7; }
-.experiment-alpha-svg { display: block; width: 100%; height: auto; overflow: visible; }
-.experiment-alpha-grid { stroke: #34404d; stroke-width: 1; }
-.experiment-alpha-grid.is-vertical { stroke-dasharray: 3 5; opacity: .65; }
-.experiment-alpha-axis { stroke: #8994a1; stroke-width: 1.2; }
-.experiment-alpha-tick { fill: #a9b3bf; font-size: 10px; font-variant-numeric: tabular-nums; }
-.experiment-alpha-label { fill: #d7dde4; font-size: 12px; font-weight: 600; }
 .experiment-result-table tr.is-best { background: #15302355; }
 .experiment-best-badge { display: block; width: fit-content; margin-top: 6px; color: #83d7a2; font-size: 11px; font-weight: 500; }
 .experiment-bias-comparison { min-width: 220px; font-variant-numeric: tabular-nums; }
@@ -258,11 +252,7 @@ html[data-theme="light"] .experiment-comparison-winner,
 html[data-theme="light"] .experiment-alpha-chart { border-color: #dbe1e7; }
 html[data-theme="light"] .experiment-alpha-chart { background: #fff; }
 html[data-theme="light"] .experiment-alpha-dialog { color: #1e2732; background: #fff; }
-html[data-theme="light"] .experiment-alpha-expand > span { color: #fff; background: #263342ed; }
-html[data-theme="light"] .experiment-alpha-grid { stroke: #d9e0e6; }
-html[data-theme="light"] .experiment-alpha-axis { stroke: #758190; }
-html[data-theme="light"] .experiment-alpha-tick { fill: #596574; }
-html[data-theme="light"] .experiment-alpha-label { fill: #273342; }
+html[data-theme="light"] .experiment-alpha-zoom { color: #fff; background: #263342ed; }
 html[data-theme="light"] .experiment-result-table tr.is-best { background: #eaf8ee; }
 html[data-theme="light"] .experiment-best-badge { color: #16713d; }
 @media (max-width: 1100px) {
@@ -283,54 +273,34 @@ html[data-theme="light"] .experiment-best-badge { color: #16713d; }
 .experiment-result-scope p + p { margin-top: 8px; color: var(--muted); }
 .experiment-result-scope .experiment-split-summary dd { font-size: 20px; overflow-wrap: anywhere; }
 .experiment-result-table-wrap { overflow-x: auto; }
-.experiment-baseline-summary { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
-.experiment-baseline-summary-item { display: flex; flex: 1 1 360px; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; min-width: 0; padding: 12px 14px; border: 1px solid #293340; border-radius: 6px; background: #101923; }
-.experiment-baseline-summary-item strong { font-size: 13px; }
-.experiment-baseline-summary-item span { color: var(--muted); font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.experiment-baseline-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.experiment-baseline-summary-item { --baseline-accent: #c084fc; min-width: 0; padding: 14px 16px; border: 1px solid #293340; border-radius: 6px; background: #101923; }
+.experiment-baseline-summary-item.is-bias-baseline { --baseline-accent: #facc15; }
+.experiment-baseline-summary-item > strong { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; font-size: 13px; font-weight: 600; }
+.experiment-baseline-summary-item > strong::before { width: 8px; height: 8px; border-radius: 50%; background: var(--baseline-accent); content: ""; flex: 0 0 auto; }
+.experiment-baseline-metrics { width: 100%; border-collapse: collapse; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.experiment-baseline-metrics thead { color: var(--muted); font-size: 10px; font-weight: 500; }
+.experiment-baseline-metrics th, .experiment-baseline-metrics td { padding: 7px 0 7px 10px; }
+.experiment-baseline-metrics th:first-child { padding-left: 0; text-align: left; }
+.experiment-baseline-metrics tbody tr { border-top: 1px solid #293340; }
+.experiment-baseline-metrics tbody th { color: var(--muted); font-weight: 500; text-align: left; }
+.experiment-baseline-metrics tbody td { color: inherit; font-weight: 600; }
+html[data-theme="light"] .experiment-baseline-summary-item { border-color: #dbe1e7; background: #fff; }
+html[data-theme="light"] .experiment-baseline-summary-item.is-global-mean { --baseline-accent: #7040a8; }
+html[data-theme="light"] .experiment-baseline-summary-item.is-bias-baseline { --baseline-accent: #9a6700; }
+html[data-theme="light"] .experiment-baseline-metrics tbody tr { border-color: #dbe1e7; }
+@media (max-width: 680px) {
+  .experiment-baseline-summary { grid-template-columns: 1fr; }
+}
 .experiment-result-table-toolbar { display: flex; justify-content: flex-end; }
 .experiment-result-table-toolbar .button[aria-expanded="true"] { border-color: var(--red); }
 .experiment-charts { display: grid; gap: 24px; }
-.experiment-chart { --chart-label-width: 220px; --chart-value-width: 72px; --chart-delta-width: 140px; --chart-bias-delta-width: 140px; margin: 0; padding: 24px; border: 1px solid #293340; border-radius: 6px; background: #101923; }
+.experiment-chart { margin: 0; padding: 24px; border: 1px solid #293340; border-radius: 6px; background: #101923; }
 .experiment-chart h3 { margin: 0; font-size: 18px; font-weight: 600; }
 .experiment-chart figcaption p { margin-top: 6px; color: var(--muted); font-size: 13px; }
-.experiment-chart-legend { display: flex; gap: 24px; flex-wrap: wrap; margin-block: 20px; font-size: 13px; }
-.experiment-chart-legend > span { display: inline-flex; align-items: center; gap: 8px; }
-.experiment-chart-legend i { width: 16px; height: 10px; border-radius: 2px; }
-.experiment-chart .is-validation { background: #ef5266; }
-.experiment-chart .is-test { background: #56a8e8; }
-.experiment-chart-comparison-headings { display: grid; grid-template-columns: minmax(0, 1fr) var(--chart-value-width) var(--chart-delta-width) var(--chart-bias-delta-width); margin: 0 0 8px calc(var(--chart-label-width) + 16px); color: var(--muted); font-size: 10px; line-height: 1.5; text-align: center; }
-.experiment-chart-rows { display: grid; gap: 20px; }
-.experiment-chart-row { display: grid; grid-template-columns: var(--chart-label-width) minmax(0, 1fr); align-items: center; gap: 16px; }
-.experiment-chart-label { font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
-.experiment-chart-pair { display: grid; gap: 6px; min-width: 0; }
-.experiment-chart-series { display: grid; grid-template-columns: minmax(0, 1fr) var(--chart-value-width) var(--chart-delta-width) var(--chart-bias-delta-width); align-items: center; }
-.experiment-chart-track { height: 18px; border-left: 1px solid #607184; background: repeating-linear-gradient(to right, #60718430 0, #60718430 1px, transparent 1px, transparent 25%); }
-.experiment-chart-bar { display: block; height: 100%; border-radius: 0 2px 2px 0; }
-.experiment-chart-value { padding-left: 8px; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
-.experiment-chart-delta { padding-left: 8px; font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.experiment-chart-delta.is-lower { color: #83d7a2; }
-.experiment-chart-delta.is-higher { color: #ff9a8b; }
-.experiment-chart-delta.is-even,
-.experiment-chart-delta.is-baseline { color: var(--muted); }
-.experiment-chart-axis { margin: 16px calc(var(--chart-value-width) + var(--chart-delta-width) + var(--chart-bias-delta-width)) 0 calc(var(--chart-label-width) + 16px); border-top: 1px solid #607184; }
-.experiment-chart-axis > div { display: flex; justify-content: space-between; padding-top: 7px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.experiment-chart-unit { margin-top: 10px; color: var(--muted); font-size: 12px; text-align: right; }
 html[data-theme="light"] .experiment-chart { border-color: #dbe1e7; background: #f8fafc; }
-html[data-theme="light"] .experiment-chart .is-validation { background: #c72a47; }
-html[data-theme="light"] .experiment-chart .is-test { background: #2174b5; }
-html[data-theme="light"] .experiment-chart-delta.is-lower { color: #16713d; }
-html[data-theme="light"] .experiment-chart-delta.is-higher { color: #a52f22; }
-@media (max-width: 1100px) {
-  .experiment-chart { --chart-label-width: 170px; padding: 20px; }
-}
 @media (max-width: 560px) {
   .experiment-chart { padding: 16px; }
-  .experiment-chart-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .experiment-chart-comparison-headings { display: none; }
-  .experiment-chart-series { grid-template-columns: minmax(0, 1fr) var(--chart-value-width); row-gap: 3px; }
-  .experiment-chart-delta { grid-column: 1 / -1; padding-left: 0; font-size: 10px; text-align: left; }
-  .experiment-chart-delta::before { content: attr(data-reference) ": "; color: var(--muted); }
-  .experiment-chart-axis { margin: 16px var(--chart-value-width) 0 0; }
 }
 .experiment-result-table { width: 100%; min-width: 650px; border-collapse: collapse; text-align: left; font-size: 13px; }
 .experiment-result-table.has-bias-comparison { min-width: 850px; }

@@ -10,6 +10,7 @@ import { ImprovementComparison } from "./ImprovementComparison";
 import { ExperimentAlphaCharts } from "./ExperimentAlphaCharts";
 
 type Metrics = { rmse: number; mae: number };
+type CohortMetrics = { count: number; models: Record<string, Metrics> };
 type Scope = {
   mode: "sampled_users" | "all_users";
   included_users: number;
@@ -44,6 +45,7 @@ const runStatusLabels: Record<Job["status"], string> = {
 };
 type VariantResult = {
   improvement_options?: ImprovementOptionResults;
+  cohort_metrics?: { test?: { groups?: { movie_history?: Record<string, CohortMetrics> } } };
   validation: Record<string, Metrics>;
   test: Record<string, Metrics>;
   best_parameters: Record<string, Record<string, unknown>>;
@@ -99,6 +101,9 @@ export function ExperimentResults() {
   const [refresh, setRefresh] = useState(0);
   const locale = language === "vi" ? "vi-VN" : "en-US";
   const number = (value: number) => value.toLocaleString(locale);
+  const score = (value: number) => value.toLocaleString(locale, {
+    minimumFractionDigits: 4, maximumFractionDigits: 4,
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -167,15 +172,20 @@ export function ExperimentResults() {
       for (const algorithm of ["linear", "xgboost", "svd", "ncf"]) {
         if (!result.validation[algorithm] || !result.test[algorithm]) continue;
         if (variant === "improved") {
-          const options = rankedImprovementOptions(result.improvement_options || {}, algorithm as ImprovementAlgorithm);
+          const algorithmId = algorithm as ImprovementAlgorithm;
+          const recordedOptions = result.improvement_options?.[algorithmId] || [];
+          const options = rankedImprovementOptions(result.improvement_options || {}, algorithmId);
           if (options.length) {
             for (const option of options) {
               rows.push({ key: `improved-${algorithm}-${option.id}`,
-                label: option.name,
+                label: `${option.name}${algorithmId === "svd" && option.alpha != null
+                  ? ` · alpha=${option.alpha}` : ""}`,
                 validation: option.validation, test: option.test });
             }
             continue;
           }
+          if (algorithmId === "svd"
+            && recordedOptions.some((option) => option.id === "separate_regularization")) continue;
         }
         const name = variant === "improved" && algorithm === "linear"
           ? "Linear Regression (Ridge)" : names[algorithm];
@@ -187,7 +197,11 @@ export function ExperimentResults() {
   }
   const stage = run?.job.stage.split(":") || [];
   const linearOptions = run?.result?.variants.improved?.improvement_options?.linear;
-  const svdOptions = run?.result?.variants.improved?.improvement_options?.svd;
+  const svdOptions = rankedImprovementOptions(
+    run?.result?.variants.improved?.improvement_options || {}, "svd",
+  );
+  const genreSvdOption = svdOptions.find((option) => option.id === "svd_plus_plus_genre");
+  const genreMovieHistory = run?.result?.variants.improved?.cohort_metrics?.test?.groups?.movie_history;
   const overviewLabelTitle = variants[0]?.[0] === "baseline" ? "Mô hình (Cơ sở)" : "Mô hình (Cải tiến)";
   const comparisonBaselines: ExperimentChartRow[] = ["global_mean", "bias_baseline"].flatMap((key) => {
     const metrics = historyComparison?.baselines[key as "global_mean" | "bias_baseline"];
@@ -288,9 +302,33 @@ export function ExperimentResults() {
         <ExperimentMetricsTable rows={rows} labelTitle={overviewLabelTitle} showBaselineComparisons />
         {linearOptions && linearOptions.length > 0
           && <ExperimentAlphaCharts options={linearOptions} />}
-        {svdOptions && svdOptions.length > 0 && (svdOptions.some((option) => option.factor_curve?.length)
-          ? <ExperimentAlphaCharts options={svdOptions} parameter="factors" />
-          : <p role="status">{t("Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại SVD để hiển thị biểu đồ đường.")}</p>)}
+        {svdOptions.length > 0 && <>
+          {svdOptions.some((option) => option.factor_curve?.length)
+            ? <ExperimentAlphaCharts options={svdOptions} parameter="factors" />
+            : <p role="status">{t("Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại SVD để hiển thị biểu đồ đường.")}</p>}
+          {svdOptions.some((option) => option.validation_alpha_curve?.length)
+            && <ExperimentAlphaCharts options={svdOptions.filter((option) =>
+              option.validation_alpha_curve?.length)} parameter="alpha" source="validation" />}
+        </>}
+        {genreSvdOption && genreMovieHistory && <section className="experiment-cohort-results">
+          <h3>{t("SVD++ + Genre Embeddings · sai số Test theo lịch sử đánh giá phim")}</h3>
+          <div className="experiment-result-table-wrap" tabIndex={0}>
+            <table className="experiment-result-table">
+              <thead><tr><th>{t("Lịch sử phim trong Train")}</th><th>{t("Số lượt Test")}</th>
+                <th>RMSE</th><th>MAE</th></tr></thead>
+              <tbody>{(["unseen", "few", "many"] as const).map((group) => {
+                const cohort = genreMovieHistory[group];
+                const metrics = cohort?.models[`option:svd:${genreSvdOption.id}`];
+                if (!cohort) return null;
+                const label = group === "unseen" ? "Chưa từng xuất hiện trong Train"
+                  : group === "few" ? "Ít lượt đánh giá" : "Nhiều lượt đánh giá";
+                return <tr key={group}><th scope="row">{t(label)}</th>
+                  <td>{number(cohort.count)}</td><td>{metrics ? score(metrics.rmse) : "—"}</td>
+                  <td>{metrics ? score(metrics.mae) : "—"}</td></tr>;
+              })}</tbody>
+            </table>
+          </div>
+        </section>}
         <a className="button button-outline" href={apiResourceUrl(`/experiments/runs/${selected}/result`)}>{t("Tải kết quả JSON")}</a>
         <details className="experiment-result-parameters"><summary>{t("Siêu tham số đã chọn")}</summary>
           {variants.map(([variant, result]) => <section key={variant}>

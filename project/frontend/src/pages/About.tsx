@@ -8,6 +8,7 @@ import { PageHero, SectionTitle } from "../components/ui";
 import { genreLabels, numberFormat, scoreFormat } from "../data/movies";
 import type { Dataset } from "../lib/api";
 import { usePreferences } from "../lib/preferences";
+import { MatplotlibChart } from "../components/MatplotlibChart";
 
 const team = [
   {
@@ -92,7 +93,17 @@ export function About({ dataset }: { dataset: Dataset | null }) {
               <div className="movie-insight-panel">
                 <h3>{t("Thể loại có nhiều phim nhất")}</h3>
                 <div className="dataset-genre-chart">
-                  {dataset.genres.slice(0, 6).map((genre) => <div key={genre.name}><span>{t(genreLabels[genre.name] || genre.name)}</span><div className="rating-bar-track"><div style={{ width: `${genre.movie_count / dataset.genres[0].movie_count * 100}%` }} /></div><b>{numberFormat(genre.movie_count)}</b></div>)}
+                  {dataset.genres.length > 0 && <MatplotlibChart
+                    chart={{
+                      kind: "genre_counts",
+                      genres: dataset.genres.slice(0, 6).map((genre) => ({
+                        name: t(genreLabels[genre.name] || genre.name),
+                        count: genre.movie_count,
+                      })),
+                      count_label: t("Số phim"),
+                    }}
+                    alt={t("Biểu đồ thể hiện số phim trong sáu thể loại phổ biến nhất.")}
+                  />}
                 </div>
                 <p className="subtle-note">{t("Một phim có thể thuộc nhiều thể loại.")}</p>
               </div>

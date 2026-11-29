@@ -45,13 +45,13 @@ class SVDBaseline(MovieAlgorithm):
     }
 
     def fit(self, ratings, movies=None):
-        return self._fit(ratings)
+        return self._fit(ratings, movies=movies)
 
     def fit_with_validation(self, ratings, validation, movies=None):
         validate_ratings(validation)
-        return self._fit(ratings, validation)
+        return self._fit(ratings, validation, movies)
 
-    def _fit(self, ratings, validation=None):
+    def _fit(self, ratings, validation=None, movies=None):
         options = self.configuration(self.defaults)
         self.options_ = options
         factors = positive_integer("factors", options["factors"])
@@ -74,7 +74,7 @@ class SVDBaseline(MovieAlgorithm):
         self.user_bias_, self.item_bias_ = fit_biases(
             users, items, values, self.index_.mean_, len(self.index_.user_ids_),
             len(self.index_.movie_ids_), epochs=options["bias_epochs"], regularization=bias_reg)
-        self._initialize_extra(ratings, users, items, values, rng)
+        self._initialize_extra(ratings, users, items, values, rng, movies)
         self.learning_curve_, self.best_iterations_ = [], epochs
         best, stale, checkpoint = float("inf"), 0, None
         for epoch in range(epochs):
@@ -106,7 +106,7 @@ class SVDBaseline(MovieAlgorithm):
                 raise ValueError("SVD factors contain nonfinite values; reduce learning_rate.")
         return self
 
-    def _initialize_extra(self, ratings, users, items, values, rng):
+    def _initialize_extra(self, ratings, users, items, values, rng, movies=None):
         """Hook for additional train-only parameters in improved SVD variants."""
 
     def _run_epoch(self, users, items, values, rng, learning_rate, regularization):

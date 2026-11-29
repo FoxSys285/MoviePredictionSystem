@@ -39,11 +39,11 @@ const svdImprovementOptions = [
     description: "Học bias của user thay đổi quanh thời điểm đánh giá trung bình và bias phim theo từng khoảng thời gian. Các mốc chỉ tính từ Train trong mỗi fold. Khi dự đoán thời điểm mới, dùng khoảng thời gian cuối đã học và giữ độ lệch user tại mốc Train gần nhất; các nhân tố ẩn giữ nguyên cấu trúc SVD." },
   { name: "SVD++",
     description: "Bổ sung vector phản hồi ngầm từ tập phim user đã đánh giá trong Train, chuẩn hóa bằng căn bậc hai số phim. Chỉ sự xuất hiện của phim được dùng trong thành phần này; điểm rating vẫn dùng để học mô hình. User mới dùng trung bình chung và bias phim." },
-  { name: "SVD++ with Separate Regularization",
-    description: "Giữ phản hồi ngầm của SVD++ và dò ba hệ số phạt riêng cho bias, nhân tố ẩn và vector phản hồi ngầm. Điều này cho phép kiểm soát từng thành phần thay vì dùng chung một mức điều chuẩn." },
+  { name: "SVD++ + Genre Embeddings",
+    description: "Thêm trung bình embedding của các thể loại phim vào vector phim. Mỗi embedding được học từ sai số rating trên Train; trọng số alpha được chọn bằng Validation. Phim mới trong lịch sử rating vẫn dùng được embedding thể loại từ metadata." },
 ] as const;
 
-const svdProtocolNote = "Ba phương án chạy trên cùng bộ chia thời gian. Mỗi phương án dò siêu tham số bằng 5-fold CV trên Train, dùng Validation để chọn epoch và so sánh phương án. Test chỉ được chấm sau khi đã chốt mô hình.";
+const svdProtocolNote = "Ba phương án chạy trên cùng bộ chia mốc thời gian chung. Factors và regularization được chọn bằng 5-fold CV trên Train; Validation chọn epoch và alpha cho embedding thể loại. Test chỉ được chấm sau khi đã chốt mô hình.";
 
 type ModelSection = "baseline" | "improved";
 type AlgorithmId = typeof algorithms[number]["id"];
@@ -182,6 +182,7 @@ export function Experiments({ dataset, datasetLoading }: { dataset: Dataset | nu
         <ExperimentRunner variant={modelSection}
           sampleSize={modelSection === "baseline" ? baselineSampleSize : improvedSampleSize}
           algorithms={modelSection === "baseline" ? baselineAlgorithms : [improvedAlgorithm]}
+          requireGlobalTemporal={modelSection === "improved" && improvedAlgorithm === "svd"}
           disabledReason={modelSection === "improved" && !availableImprovementOptions.length
             ? "Chưa có phương án cải tiến để thực nghiệm." : undefined}
           onBusyChange={onBusyChange} />

@@ -159,6 +159,9 @@ class ExperimentJobs:
             raise ValueError("Chọn phiên bản và ít nhất một thuật toán hợp lệ.")
         if split_strategy not in SPLIT_STRATEGIES:
             raise ValueError("Unknown temporal split strategy.")
+        if variant == "improved" and "svd" in algorithms and split_strategy != "global_temporal":
+            raise ValueError(
+                "SVD++ genre embeddings require the global_temporal split strategy.")
         algorithms = [name for name in ALGORITHM_IDS if name in algorithms]
         with self.lock:
             for active in self.list_jobs():
