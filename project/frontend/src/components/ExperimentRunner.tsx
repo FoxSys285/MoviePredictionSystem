@@ -6,6 +6,7 @@ import { usePreferences } from "../lib/preferences";
 
 type Variant = "baseline" | "improved";
 type SampleSize = "250k" | "all";
+type SplitStrategy = "per_user_temporal" | "global_temporal";
 type Job = {
   id: string; variant: string; status: "queued" | "running" | "completed" | "failed";
   progress: number; stage: string; message: string; created_at: string; completed_at?: string;
@@ -31,6 +32,15 @@ function remember(variant: Variant, id: string) {
     else localStorage.removeItem(storageKey(variant));
   } catch { /* Monitoring still works if browser storage is unavailable. */ }
 }
+function savedRefit85() {
+  try { return localStorage.getItem("movie-experiment-refit-85") !== "false"; } catch { return true; }
+}
+function savedSplitStrategy(): SplitStrategy {
+  try {
+    return localStorage.getItem("movie-experiment-split-strategy") === "global_temporal"
+      ? "global_temporal" : "per_user_temporal";
+  } catch { return "per_user_temporal"; }
+}
 function duration(milliseconds: number) {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
@@ -48,6 +58,8 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
   const [logs, setLogs] = useState<LogEvent[]>([]);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [refit85, setRefit85] = useState(savedRefit85);
+  const [splitStrategy, setSplitStrategy] = useState<SplitStrategy>(savedSplitStrategy);
   const [now, setNow] = useState(Date.now());
   const logElement = useRef<HTMLDivElement>(null);
   const followLog = useRef(true);
@@ -117,7 +129,8 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
     setError("");
     try {
       const data = await api<Job>("/experiments/runs", {
-        method: "POST", body: JSON.stringify({ variant, algorithms, sample_size: sampleSize, seed: 42 }),
+        method: "POST", body: JSON.stringify({ variant, algorithms, sample_size: sampleSize, seed: 42,
+          refit_85: refit85, split_strategy: splitStrategy }),
       });
       // A navigation can unmount this pane while the server starts its worker.
       remember(variant, data.id);
@@ -139,6 +152,26 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
   const clock = (value: string) => new Date(value).toLocaleTimeString(language === "vi" ? "vi-VN" : "en-US");
 
   return <section className="experiment-runner" aria-label={t("Chạy thực nghiệm")}>
+    <div className="experiment-run-settings">
+      <label>{t("Cách chia dữ liệu")}
+        <select value={splitStrategy} disabled={busy} onChange={(event) => {
+          const value = event.target.value as SplitStrategy;
+          setSplitStrategy(value);
+          try { localStorage.setItem("movie-experiment-split-strategy", value); } catch { /* Settings remain usable without storage. */ }
+        }}>
+          <option value="per_user_temporal">{t("Theo từng user · 70/15/15")}</option>
+          <option value="global_temporal">{t("Mốc thời gian chung · 3 cửa sổ Validation")}</option>
+        </select>
+      </label>
+      <label className="experiment-refit-option">
+        <input type="checkbox" checked={refit85} disabled={busy}
+          onChange={(event) => {
+            setRefit85(event.target.checked);
+            try { localStorage.setItem("movie-experiment-refit-85", String(event.target.checked)); } catch { /* Settings remain usable without storage. */ }
+          }} />
+        <span>{t("Refit trên Train + Validation 85% trước khi chấm Test")}</span>
+      </label>
+    </div>
     <div className="experiment-run-actions">
       <button type="button" className="button button-primary" disabled={busy || !algorithms.length || Boolean(disabledReason)} onClick={() => void start()}>
         <Play size={17} aria-hidden="true" />{t(busy ? "Đang chạy thực nghiệm" : "Chạy thực nghiệm")}

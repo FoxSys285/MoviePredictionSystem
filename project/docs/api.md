@@ -8,7 +8,8 @@ Swagger `/docs` cung cấp schema và thử request trực tiếp.
 | GET | `/health` | Trạng thái API, dataset, dữ liệu đã chuẩn bị và mô hình |
 | GET | `/models` | Bốn thuật toán chính và ba thuật toán tham chiếu, cùng trạng thái artifact |
 | GET | `/experiments/runs` | Lịch sử và tiến độ thực nghiệm từ web hoặc CLI |
-| POST | `/experiments/runs` | Khởi chạy worker với variant, algorithms, max_users, seed, refit_85; trả 202, hoặc 409 nếu mục đang chạy cấu hình khác |
+| POST | `/experiments/runs` | Khởi chạy worker với variant, algorithms, max_users, seed, refit_85 và split_strategy; trả 202, hoặc 409 nếu mục đang chạy cấu hình khác |
+| GET | `/experiments/comparison?sample_size=250k&split_strategy=per_user_temporal` | So sánh kết quả trên cùng mẫu đầu vào, giao thức chia và chế độ refit |
 | GET | `/experiments/runs/{run_id}` | Trạng thái và kết quả của một lượt thực nghiệm |
 | GET | `/experiments/runs/{run_id}/result` | Tải kết quả JSON sau khi hoàn tất; trả 409 khi chưa xong |
 | GET | `/experiments/runs/{run_id}/logs?cursor=0` | Đọc log nối tiếp; trả entries, next_cursor, has_more, reset |

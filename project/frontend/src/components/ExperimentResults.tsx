@@ -16,10 +16,16 @@ type Scope = {
   included_ratings: number;
   source_users: number;
   source_ratings: number;
+  sample_size?: "250k" | "all" | null;
+  requested_ratings?: number | null;
   split_report: { ratings: Record<string, number> };
+  split_strategy?: "per_user_temporal" | "global_temporal";
 };
 type Job = {
   id: string;
+  variant?: "baseline" | "improved" | "both";
+  algorithms?: string[];
+  sample_size?: "250k" | "all" | null;
   status: "queued" | "running" | "completed" | "failed";
   progress: number;
   stage: string;
@@ -27,6 +33,8 @@ type Job = {
   current_variant?: string;
   created_at: string;
   scope?: Scope;
+  refit_85?: boolean;
+  split_strategy?: SplitStrategy;
 };
 const runStatusLabels: Record<Job["status"], string> = {
   queued: "Đang chờ",
@@ -42,6 +50,19 @@ type VariantResult = {
   best_iterations: Record<string, number>;
 };
 type Run = { job: Job; result: { scope: Scope; variants: Record<string, VariantResult> } | null };
+type SampleFilter = "250k" | "25m" | "all";
+type SplitStrategy = "per_user_temporal" | "global_temporal";
+type ComparisonHistory = {
+  run_count: number;
+  options: ImprovementOptionResults;
+  algorithm_baselines?: Partial<Record<ImprovementAlgorithm, {
+    validation: Metrics; test: Metrics; included_ratings?: number | null;
+  }>>;
+  baselines: Partial<Record<"global_mean" | "bias_baseline", {
+    validation: Metrics; test: Metrics; included_ratings?: number | null;
+  }>>;
+  comparison_scope?: { split_strategy: SplitStrategy; refit_85: boolean; test_ratings?: number | null; included_ratings?: number | null } | null;
+};
 
 const names: Record<string, string> = {
   linear: "Linear Regression", xgboost: "XGBoost", svd: "SVD", ncf: "NCF",
@@ -66,6 +87,14 @@ export function ExperimentResults() {
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [selected, setSelected] = useState(params.get("run") || "");
   const [run, setRun] = useState<Run | null>(null);
+  const [sampleFilter, setSampleFilter] = useState<SampleFilter>(() => {
+    const value = params.get("sample_size");
+    return value === "25m" || value === "all" ? value : "250k";
+  });
+  const [splitStrategy, setSplitStrategy] = useState<SplitStrategy>(() =>
+    params.get("split_strategy") === "global_temporal" ? "global_temporal" : "per_user_temporal");
+  const [historyComparison, setHistoryComparison] = useState<ComparisonHistory | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const locale = language === "vi" ? "vi-VN" : "en-US";
@@ -83,7 +112,10 @@ export function ExperimentResults() {
   }, [refresh]);
 
   useEffect(() => {
-    if (!selected) return;
+    if (mode !== "overview" || !selected) {
+      setRun(null);
+      return;
+    }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     setRun(null);
@@ -101,7 +133,24 @@ export function ExperimentResults() {
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [selected, refresh]);
+  }, [mode, selected, refresh]);
+
+  useEffect(() => {
+    if (mode === "overview") {
+      setHistoryComparison(null);
+      setHistoryLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setError("");
+    setHistoryComparison(null);
+    setHistoryLoading(true);
+    api<ComparisonHistory>(`/experiments/comparison?sample_size=${sampleFilter}&split_strategy=${splitStrategy}`, { signal: controller.signal })
+      .then((data) => { if (!controller.signal.aborted) setHistoryComparison(data); })
+      .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); })
+      .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false); });
+    return () => controller.abort();
+  }, [mode, sampleFilter, splitStrategy, refresh]);
 
   const scope = run?.result?.scope || run?.job.scope;
   const variants = Object.entries(run?.result?.variants || {});
@@ -140,6 +189,15 @@ export function ExperimentResults() {
   const linearOptions = run?.result?.variants.improved?.improvement_options?.linear;
   const svdOptions = run?.result?.variants.improved?.improvement_options?.svd;
   const overviewLabelTitle = variants[0]?.[0] === "baseline" ? "Mô hình (Cơ sở)" : "Mô hình (Cải tiến)";
+  const comparisonBaselines: ExperimentChartRow[] = ["global_mean", "bias_baseline"].flatMap((key) => {
+    const metrics = historyComparison?.baselines[key as "global_mean" | "bias_baseline"];
+    const label = metrics?.included_ratings
+      ? `${names[key]} · ${number(metrics.included_ratings)} ${t("Lượt đánh giá")}` : names[key];
+    return metrics ? [{ key, label, ...metrics }] : [];
+  }).concat(Object.entries(historyComparison?.algorithm_baselines || {}).map(([algorithm, metrics]) => ({
+    key: `${algorithm}_baseline`, label: `${names[algorithm]} · ${t("Mô hình cơ sở")}`,
+    ...metrics!,
+  })));
 
   return <div className="experiment-results">
     <div className="experiment-comparison-modes" role="group" aria-label={t("Chế độ so sánh")}>
@@ -153,30 +211,58 @@ export function ExperimentResults() {
       </button>)}
     </div>
     <div className="experiment-results-toolbar">
-      <label>{t("Lượt thực nghiệm")}
-        <select value={selected} onChange={(event) => {
-          const id = event.target.value;
-          setSelected(id);
+      {mode === "overview" ? <label>{t("Lượt thực nghiệm")}
+          <select value={selected} onChange={(event) => {
+            const id = event.target.value;
+            setSelected(id);
+            setParams((previous) => {
+              const next = new URLSearchParams(previous);
+              next.set("run", id);
+              return next;
+            });
+          }} disabled={!jobs?.length}>
+            {!jobs?.length && <option value="">{t("Chưa có lượt thực nghiệm")}</option>}
+            {jobs?.map((job) => <option key={job.id} value={job.id}>
+              {job.id} · {t(runStatusLabels[job.status])}
+            </option>)}
+          </select>
+        </label> : <label>{t("So sánh theo số lượng mẫu")}
+          <select value={sampleFilter} onChange={(event) => {
+            const value = event.target.value as SampleFilter;
+            setSampleFilter(value);
+            setParams((previous) => {
+              const next = new URLSearchParams(previous);
+              next.set("sample_size", value);
+              return next;
+            });
+          }}>
+            <option value="250k">{t("250k mẫu")}</option>
+            <option value="25m">{t("25m mẫu")}</option>
+            <option value="all">{t("Nhóm mẫu mới nhất")}</option>
+          </select>
+        </label>}
+      {mode !== "overview" && <label>{t("Cách chia dữ liệu")}
+        <select value={splitStrategy} onChange={(event) => {
+          const value = event.target.value as SplitStrategy;
+          setSplitStrategy(value);
           setParams((previous) => {
             const next = new URLSearchParams(previous);
-            next.set("run", id);
+            next.set("split_strategy", value);
             return next;
           });
-        }} disabled={!jobs?.length}>
-          {!jobs?.length && <option value="">{t("Chưa có lượt thực nghiệm")}</option>}
-          {jobs?.map((job) => <option key={job.id} value={job.id}>
-            {job.id} · {t(runStatusLabels[job.status])}
-          </option>)}
+        }}>
+          <option value="per_user_temporal">{t("Theo từng user · 70/15/15")}</option>
+          <option value="global_temporal">{t("Mốc thời gian chung · 3 cửa sổ Validation")}</option>
         </select>
-      </label>
+      </label>}
       <button className="button button-outline" onClick={() => setRefresh((value) => value + 1)}>
         {t("Tải lại kết quả")}
       </button>
     </div>
     {error && <p role="alert" className="experiment-results-error">{t(error)}</p>}
-    {!error && jobs === null && <p role="status">{t("Đang tải kết quả thực nghiệm...")}</p>}
-    {!error && jobs?.length === 0 && <p>{t("Chưa có lượt thực nghiệm được lưu.")}</p>}
-    {run && <>
+    {!error && mode === "overview" && jobs === null && <p role="status">{t("Đang tải kết quả thực nghiệm...")}</p>}
+    {!error && mode === "overview" && jobs?.length === 0 && <p>{t("Chưa có lượt thực nghiệm được lưu.")}</p>}
+    {mode === "overview" && run && <>
       <p className="experiment-results-status" role="status" aria-live="polite">
         {t(run.job.status === "completed" ? "Đã hoàn tất" : run.job.status === "failed" ? "Thực nghiệm gặp lỗi" : "Đang chạy thực nghiệm")}
         {run.job.status === "running" && ` · ${t(phases[stage[0]] || stage[0])}${stage[1] ? ` · ${names[stage[1]]}` : ""} · ${run.job.progress}%`}
@@ -187,6 +273,10 @@ export function ExperimentResults() {
         <p><strong>{t(scope.mode === "sampled_users" ? "Kết quả trên mẫu người dùng" : "Toàn bộ dữ liệu")}</strong></p>
         <p>{number(scope.included_users)} {t("Người dùng")} · {number(scope.included_ratings)} {t("Lượt đánh giá")}</p>
         <p>{t("Nguồn dữ liệu")}: {number(scope.source_users)} {t("Người dùng")} · {number(scope.source_ratings)} {t("Lượt đánh giá")}</p>
+        <p>{t((scope.split_strategy || run.job.split_strategy) === "global_temporal"
+          ? "Mốc thời gian chung: Validation được chọn theo RMSE trung bình của 3 cửa sổ."
+          : "Chia theo thời gian trong từng user.")} · {t(run.job.refit_85
+            ? "Đã refit trên Train + Validation 85%." : "Fit cuối dùng Train 70%.")}</p>
         <dl className="experiment-split-summary">
           {Object.entries(scope.split_report.ratings).map(([split, count]) => <div key={split}>
             <dt>{split === "train" ? "Train" : split === "validation" ? "Validation" : "Test"}</dt>
@@ -210,9 +300,19 @@ export function ExperimentResults() {
         </details>
       </>}
     </>}
+    {mode !== "overview" && !error && historyComparison?.comparison_scope && <p className="experiment-comparison-readiness">
+      {t("Các phương án được so sánh trên cùng tập mẫu và cùng các dòng Test.")} · {t(
+        historyComparison.comparison_scope.refit_85
+          ? "Các mô hình được refit trên Train + Validation 85%."
+          : "Các mô hình chỉ fit trên Train 70%.")}
+    </p>}
     {mode !== "overview" && !error && <ImprovementComparison mode={mode}
-      options={run?.result?.variants.improved?.improvement_options}
-      baselines={rows.filter((row) => row.key === "global_mean" || row.key === "bias_baseline")}
-      loading={!error && (jobs === null || Boolean(selected && !run) || run?.job.status === "running" || run?.job.status === "queued")} />}
+      options={historyComparison?.options}
+      baselines={comparisonBaselines}
+      historyRunCount={historyComparison?.run_count || 0}
+      showBaselineComparisons
+      showBaselineSummary
+      showSourceSize={sampleFilter === "all"}
+      loading={historyLoading} />}
   </div>;
 }

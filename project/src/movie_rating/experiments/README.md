@@ -118,7 +118,43 @@ Kiểm tra hồi quy số học, dữ liệu Train, early stopping và refit b�
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -v
 ```
 
+## Phân tích sai số theo nhóm
+
+Mỗi lượt chạy lưu `cohort_metrics` cho Validation và Test. Các dự đoán được chấm lại
+trên cùng các hàng trong từng nhóm để so sánh các thuật toán, baseline và từng phương
+án cải tiến:
+
+- `users.few` / `users.many`: số rating của user trong lịch sử fit thấp hơn hoặc bằng,
+  hay cao hơn trung vị số rating trên mỗi user.
+- `movie_release_year.old` / `movie_release_year.new`: phim có năm phát hành thấp hơn,
+  hay bằng/cao hơn trung vị năm phát hành trong metadata. Phim thiếu năm được ghi riêng.
+- `movie_history.unseen` / `movie_history.few` / `movie_history.many`: phim không xuất
+  hiện trong lịch sử fit, có số rating dương không vượt trung vị số rating theo phim,
+  hoặc vượt trung vị đó. Nhóm unseen đo tình huống item cold-start trực tiếp.
+
+Các ngưỡng chỉ dùng lịch sử fit và metadata tĩnh. Khi bật refit Train + Validation,
+Test dùng lịch sử Train + Validation; Validation vẫn dùng Train. Mỗi nhóm lưu số dòng
+đánh giá cùng RMSE/MAE cho từng mô hình. `option:<algorithm>:<method>` định danh từng
+phương án cải tiến. So sánh nhóm là báo cáo chẩn đoán sau khi mô hình đã được chọn;
+không dùng Test để chọn tham số hay phương án.
+
 ## Chia dữ liệu
+
+`split_data(ratings, strategy="global_temporal")` cung cấp benchmark theo mốc
+thời gian chung: Train gồm 70% đầu, ba cửa sổ Validation liên tiếp chia 15% kế
+tiếp, và Test giữ 15% cuối làm kỳ tương lai. Rating trùng timestamp không bị
+tách qua ranh giới. CV cũng dùng năm cửa sổ mở rộng theo timestamp chung. RMSE
+và MAE Validation vẫn được báo cáo gộp; `validation_windows` lưu điểm từng cửa
+sổ, và lựa chọn phương án dùng RMSE trung bình không trọng số giữa ba cửa sổ.
+Early stopping chọn epoch/số cây theo RMSE gộp trên toàn bộ Validation.
+Các phim chưa xuất hiện trong lịch sử fit được báo cáo riêng trong
+`cohort_metrics.test.groups.movie_history.unseen`.
+
+Chọn giao thức trong CLI bằng `--split-strategy global_temporal`; mặc định vẫn
+là `per_user_temporal`. Giao diện thực nghiệm có cùng lựa chọn. Refit cuối trên
+Train + Validation được bật bằng `--refit-85` hoặc tùy chọn tương ứng trên web.
+So sánh lịch sử chỉ ghép lượt chạy có cùng fingerprint mẫu, giao thức chia và
+chế độ refit, để mọi phương án được chấm trên đúng cùng các dòng Test.
 
 `split_data(ratings)` trả `train`, `validation`, `test`, chia riêng trong từng
 user theo thời gian 70/15/15. Ví dụ 100 rating khác timestamp được chia 70/15/15.
@@ -166,6 +202,12 @@ Trong `project`, chạy:
 .\.venv\Scripts\python.exe -X utf8 -m movie_rating.experiments.run --max-users 1000 --variant both
 ```
 
+Đánh giá cuối theo kỳ thời gian chung và refit 85%:
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m movie_rating.experiments.run --max-users 1000 --variant both --refit-85 --split-strategy global_temporal
+```
+
 `--max-users 0` chọn toàn bộ dữ liệu. Mẫu được lấy ngẫu nhiên theo user với seed
 42 và giữ đầy đủ lịch sử trước khi chia. `--refit-85` bật bước refit cuối; mặc
 định tắt. Lưới của cả hai biến thể được lưu trước khi đánh giá Test của bất kỳ
@@ -183,12 +225,14 @@ Hai phần mô tả có nút thu gọn/mở rộng. Log, đồng hồ và tiến
 dưới nút chạy; chuyển mục hoặc tải lại trang vẫn theo dõi được lượt đã khởi chạy.
 Web mặc định lấy mẫu tối đa 250.000 rating, giữ trọn lịch sử của từng user được
 chọn để vẫn chia Train/Validation/Test theo thời gian. Có thể chọn toàn bộ dataset
-MovieLens 25M thay cho mẫu này. Cả hai lựa chọn dùng seed 42 và không refit 85%.
+MovieLens 25M thay cho mẫu này; cả hai dùng seed 42. Giao diện bật refit 85%
+mặc định và cho chọn giao thức theo user hoặc mốc thời gian chung.
 Số rating thực tế của mẫu 250k có thể thấp hơn giới hạn nếu không thể thêm trọn
 lịch sử của user mà không vượt quá giới hạn.
 
 `POST /api/v1/experiments/runs` nhận `variant`, danh sách `algorithms`,
-`sample_size` (`"250k"` hoặc `"all"`), `seed` và `refit_85`. Trường `max_users`
+`sample_size` (`"250k"` hoặc `"all"`), `seed`, `refit_85` và
+`split_strategy` (`"per_user_temporal"` hoặc `"global_temporal"`). Trường `max_users`
 (10–5.000, mặc định 1.000) vẫn được hỗ trợ cho các client cũ khi không gửi
 `sample_size`.
 Mỗi mục chỉ có một lượt đang chạy; gửi lại cùng cấu hình trả lượt hiện tại.
@@ -196,7 +240,7 @@ Worker chạy riêng, ghi `job.json`, `events.jsonl`, `stdout.log`, `stderr.log`
 `GET /runs/<id>/logs?cursor=0` (cùng prefix API) đọc tiếp bằng byte cursor;
 `/runs/<id>/logs/download` tải log đầy đủ. Tiến độ tăng theo số lần fit CV đã
 hoàn thành và các giai đoạn sau CV, không ước tính thời gian còn lại.
-Bộ chia đã lưu được dùng lại nếu seed, phạm vi mẫu và fingerprint nguồn vẫn khớp.
+Bộ chia đã lưu được dùng lại nếu seed, phạm vi mẫu, giao thức chia và fingerprint nguồn vẫn khớp.
 CLI hỗ trợ `--algorithms linear xgboost svd ncf` để giới hạn thuật toán cần chạy.
 
 Tham khảo API chính thức: [StandardScaler](https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html),

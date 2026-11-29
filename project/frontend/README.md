@@ -102,13 +102,15 @@ trên trang. Mỗi mục có thể chạy mẫu tối đa 250.000 rating hoặc 
 Bên dưới là mô tả MovieLens và bốn CSV. Số rating, user, phim, thể loại, giai đoạn
 đánh giá và mật độ ma trận dùng thống kê từ `/api/v1/dataset`, dùng chung dữ liệu
 đã tải ở ứng dụng.
-Phần quy trình bên dưới mô tả chia theo user 70/15/15, baseline Global Mean,
+Phần quy trình bên dưới mô tả hai cách chia: theo user hoặc theo mốc thời gian
+chung với ba cửa sổ Validation, baseline Global Mean,
 GridSearchCV 5-fold trên Train, Validation để early stopping/so sánh, tuỳ chọn
 refit 85% và đánh giá Test một lần cho cả bốn mô hình cùng baseline.
 Hai tiêu đề **Bộ dữ liệu sử dụng** và **Chia dữ liệu và quy trình thực nghiệm**
 có nút thu gọn/mở rộng. Nút **Chạy thực nghiệm** bên dưới quy trình khởi chạy
 đúng các thuật toán đang chọn của mục cơ sở hoặc cải tiến; mặc định lấy mẫu tối
-đa 250.000 rating, seed 42, không refit 85%. Log thật, thời gian đã chạy và
+đa 250.000 rating, seed 42, bật refit 85% và dùng cách chia theo user. Có thể
+chọn giao thức chia và tắt refit trước khi chạy. Log thật, thời gian đã chạy và
 thanh tiến độ được cập nhật bên dưới. Mã lượt chạy lưu riêng cho từng mục trong
 localStorage, nên tải lại trang hoặc chuyển mục vẫn theo dõi được.
 Mục So sánh và đánh giá đọc tiến độ/kết quả từ API thực nghiệm, hiển thị phạm vi
@@ -121,7 +123,8 @@ Ba nút phía trên bộ chọn lượt chạy gồm **Kết quả thực nghi�
 **So sánh từng mô hình cải tiến** (chọn một thuật toán để so sánh các phương án),
 và **So sánh 4 thuật toán cải tiến tốt nhất** (lấy phương án tốt nhất của mỗi thuật toán).
 Phương án được chọn theo RMSE Validation thấp nhất; nếu bằng nhau dùng MAE Validation,
-không chọn theo Test. So sánh bốn thuật toán cần đủ bốn kết quả trong cùng lượt chạy.
+không chọn theo Test. Lịch sử chỉ ghép kết quả có cùng mẫu, fingerprint các dòng Test,
+giao thức chia và chế độ refit; có thể lấy kết quả từ nhiều lượt chạy khớp điều kiện đó.
 Hiện có kết quả phương án cho Linear Regression; các thuật toán khác chưa có dữ liệu
 để so sánh. Dữ liệu đọc từ `result.variants.improved.improvement_options.linear`,
 mỗi phần tử có `{id, name, alpha, validation, test, curve}`. `curve` chứa RMSE/MAE

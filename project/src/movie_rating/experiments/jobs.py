@@ -13,6 +13,8 @@ from uuid import uuid4
 
 import psutil
 
+from movie_rating.experiments.data import SPLIT_STRATEGIES
+
 ALGORITHM_IDS = ("linear", "xgboost", "svd", "ncf")
 
 
@@ -111,14 +113,17 @@ class ExperimentJobs:
             write_json(folder / "job.json", job)
         return job
 
-    def list_jobs(self):
+    def list_jobs(self, limit=50):
         if not self.root.exists():
             return []
         folders = sorted((path for path in self.root.iterdir() if path.is_dir()), reverse=True)
-        return [self.read_job(folder.name) for folder in folders[:50]
+        if limit is not None:
+            folders = folders[:limit]
+        return [self.read_job(folder.name) for folder in folders
                 if (folder / "job.json").is_file() and valid_run_id(folder.name)]
 
-    def cached_preparation(self, max_users, seed, sample_size=None):
+    def cached_preparation(self, max_users, seed, sample_size=None,
+                           split_strategy="per_user_temporal"):
         for job in self.list_jobs():
             folder = self.root / job["id"]
             manifest = folder / "provenance.json"
@@ -132,6 +137,7 @@ class ExperimentJobs:
                 else data.get("sample_size") is None and data.get("requested_users") == max_users
             )
             if (not requested_scope_matches or data.get("seed") != seed
+                    or data.get("split_strategy", "per_user_temporal") != split_strategy
                     or source != self.settings.dataset_dir.resolve()):
                 continue
             unchanged = all(
@@ -146,11 +152,13 @@ class ExperimentJobs:
         return None
 
     def start(self, *, variant, algorithms, max_users=1000, sample_size=None, seed=42,
-              refit_85=False):
+              refit_85=False, split_strategy="per_user_temporal"):
         """Allow one active worker per variant and reuse identical active requests."""
         if (variant not in {"baseline", "improved"} or not algorithms
                 or len(algorithms) != len(set(algorithms)) or set(algorithms) - set(ALGORITHM_IDS)):
             raise ValueError("Chọn phiên bản và ít nhất một thuật toán hợp lệ.")
+        if split_strategy not in SPLIT_STRATEGIES:
+            raise ValueError("Unknown temporal split strategy.")
         algorithms = [name for name in ALGORITHM_IDS if name in algorithms]
         with self.lock:
             for active in self.list_jobs():
@@ -162,27 +170,30 @@ class ExperimentJobs:
                         and active.get("sample_size") == sample_size
                         and (sample_size is not None or active.get("max_users") == max_users)
                         and active.get("seed") == seed
-                        and active.get("refit_85", False) == refit_85):
+                        and active.get("refit_85", False) == refit_85
+                        and active.get("split_strategy", "per_user_temporal") == split_strategy):
                     return active
                 raise RuntimeError("Mục này đang có thực nghiệm chạy. Vui lòng chờ hoàn tất.")
             for name in ("ratings.csv", "movies.csv"):
                 if not (self.settings.dataset_dir / name).is_file():
                     raise FileNotFoundError(
                         "Chưa có ratings.csv và movies.csv để chạy thực nghiệm.")
-            prepared = self.cached_preparation(max_users, seed, sample_size)
+            prepared = self.cached_preparation(max_users, seed, sample_size, split_strategy)
             run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S-") + uuid4().hex[:8]
             folder = self.root / run_id
             folder.mkdir(parents=True, exist_ok=False)
             job = {"id": run_id, "variant": variant, "algorithms": algorithms,
                    "max_users": max_users if sample_size is None else None,
                    "sample_size": sample_size, "seed": seed, "refit_85": refit_85,
+                   "split_strategy": split_strategy,
                    "status": "queued", "stage": "queued", "progress": 0,
                    "created_at": utc_now(), "message": "Đang khởi động thực nghiệm."}
             write_json(folder / "job.json", job)
             append_event(folder, "queued", job["message"])
             command = [sys.executable, "-B", "-X", "utf8", "-m",
                        "movie_rating.experiments.run", "--variant", variant,
-                       "--seed", str(seed), "--run-id", run_id, "--queued"]
+                       "--seed", str(seed), "--split-strategy", split_strategy,
+                       "--run-id", run_id, "--queued"]
             if sample_size is None:
                 command += ["--max-users", str(max_users)]
             else:

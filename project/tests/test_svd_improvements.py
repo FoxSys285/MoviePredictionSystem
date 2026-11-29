@@ -206,6 +206,23 @@ class SVDProtocolTests(unittest.TestCase):
         self.assertEqual(result["best_parameters"]["svd"]["method"], best["id"])
         self.assertEqual(result["test"]["svd"], best["test"])
         self.assertEqual(result["validation"]["svd"], best["validation"])
+        for split in ("validation", "test"):
+            expected = {
+                **result[split],
+                **{f"option:svd:{option['id']}": option[split] for option in options},
+            }
+            for dimension, groups in result["cohort_metrics"][split]["groups"].items():
+                populated = [group for group in groups.values() if group["count"]]
+                count = sum(group["count"] for group in populated)
+                self.assertEqual(count, len(splits[split]))
+                for model, scores in expected.items():
+                    with self.subTest(split=split, dimension=dimension, model=model):
+                        mse = sum(group["count"] * group["models"][model]["rmse"] ** 2
+                                  for group in populated) / count
+                        mae = sum(group["count"] * group["models"][model]["mae"]
+                                  for group in populated) / count
+                        self.assertAlmostEqual(mse, scores["rmse"] ** 2)
+                        self.assertAlmostEqual(mae, scores["mae"])
 
     def test_test_targets_do_not_affect_model_selection(self):
         splits = split_data(sample_ratings())

@@ -145,6 +145,14 @@ html[data-theme="light"] .experiment-improvement-option-list li { background: #f
 .experiment-algorithm-picker:disabled .experiment-algorithm-option { cursor: default; opacity: .65; transform: none; }
 .experiment-algorithm-picker:disabled input { cursor: default; }
 .experiment-runner { margin-top: 28px; padding-top: 28px; border-top: 1px solid #293340; }
+.experiment-run-settings { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); align-items: end; gap: 16px 24px; margin-bottom: 20px; }
+.experiment-run-settings > label:first-child { display: grid; gap: 8px; font-size: 14px; }
+.experiment-run-settings select { width: 100%; min-height: 46px; padding: 8px 12px; border: 1px solid #3b4854; border-radius: 6px; background: #101923; color: inherit; font: inherit; }
+.experiment-run-settings select:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+.experiment-refit-option { display: flex; align-items: center; gap: 10px; min-height: 46px; color: var(--muted); font-size: 14px; line-height: 1.6; cursor: pointer; }
+.experiment-refit-option input { width: 18px; height: 18px; flex: 0 0 auto; margin: 0; accent-color: var(--red); }
+.experiment-refit-option input:disabled { cursor: default; }
+.experiment-run-settings select:disabled { opacity: .65; cursor: default; }
 .experiment-run-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; }
 .experiment-run-actions > span { color: var(--muted); font-size: 13px; line-height: 1.8; }
 .experiment-run-actions .button { font-size: 14px; min-height: 46px; }
@@ -175,12 +183,14 @@ html[data-theme="light"] .experiment-improvement-option-list li { background: #f
 html[data-theme="light"] .experiment-runner,
 html[data-theme="light"] .experiment-run-monitor,
 html[data-theme="light"] .experiment-log { border-color: #dbe1e7; }
+html[data-theme="light"] .experiment-run-settings select { border-color: #c6cfd8; background: #f8fafc; }
 html[data-theme="light"] .experiment-run-monitor { background: #f8fafc; }
 html[data-theme="light"] .experiment-log { color: #263241; background: #fff; }
 html[data-theme="light"] .experiment-log time { color: #647387; }
 html[data-theme="light"] .experiment-run-clock output { color: #263241; }
 html[data-theme="light"] .experiment-log .is-error { color: #b71d3a; }
 @media (max-width: 560px) {
+  .experiment-run-settings { grid-template-columns: minmax(0, 1fr); }
   .experiment-disclosure-action { font-size: 12px; gap: 4px; }
   .experiment-run-monitor { padding: 14px; }
   .experiment-run-clock { width: 100%; }
@@ -263,7 +273,7 @@ html[data-theme="light"] .experiment-best-badge { color: #16713d; }
   .experiment-comparison-winners { grid-template-columns: 1fr; }
 }
 .experiment-results-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; }
-.experiment-results-toolbar label { display: grid; gap: 8px; min-width: 0; font-size: 14px; }
+.experiment-results-toolbar label { display: grid; width: min(100%, 460px); gap: 8px; min-width: 0; font-size: 14px; }
 .experiment-results-toolbar select { width: 100%; max-width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid #293340; border-radius: 6px; background: #101923; color: inherit; }
 .experiment-results .button { min-height: 44px; }
 .experiment-results-status { font-size: 15px; line-height: 1.8; }
@@ -273,6 +283,10 @@ html[data-theme="light"] .experiment-best-badge { color: #16713d; }
 .experiment-result-scope p + p { margin-top: 8px; color: var(--muted); }
 .experiment-result-scope .experiment-split-summary dd { font-size: 20px; overflow-wrap: anywhere; }
 .experiment-result-table-wrap { overflow-x: auto; }
+.experiment-baseline-summary { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.experiment-baseline-summary-item { display: flex; flex: 1 1 360px; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; min-width: 0; padding: 12px 14px; border: 1px solid #293340; border-radius: 6px; background: #101923; }
+.experiment-baseline-summary-item strong { font-size: 13px; }
+.experiment-baseline-summary-item span { color: var(--muted); font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
 .experiment-result-table-toolbar { display: flex; justify-content: flex-end; }
 .experiment-result-table-toolbar .button[aria-expanded="true"] { border-color: var(--red); }
 .experiment-charts { display: grid; gap: 24px; }
@@ -353,6 +367,7 @@ html[data-theme="light"] .experiment-results-toolbar select { background: #f8faf
 html[data-theme="light"] .experiment-result-table td,
 html[data-theme="light"] .experiment-result-table th,
 html[data-theme="light"] .experiment-result-parameters pre { border-color: #dbe1e7; }
+html[data-theme="light"] .experiment-baseline-summary-item { border-color: #dbe1e7; background: #f8fafc; }
 html[data-theme="light"] .experiment-results-error { color: #b71d3a; }
 
 .experiments-empty {

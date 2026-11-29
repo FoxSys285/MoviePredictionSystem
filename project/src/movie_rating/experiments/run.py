@@ -13,12 +13,18 @@ from uuid import uuid4
 import numpy as np
 import pandas as pd
 
-from movie_rating.experiments.data import CV_FOLDS, RATING_DTYPES, split_data
+from movie_rating.experiments.data import (
+    CV_FOLDS,
+    RATING_DTYPES,
+    SPLIT_STRATEGIES,
+    split_data,
+)
 from movie_rating.experiments.jobs import ALGORITHM_IDS, append_event, valid_run_id, write_json
 from movie_rating.settings import load_settings
 
 
-def prepare_sample(directory, max_users, seed, report, sample_size=None):
+def prepare_sample(directory, max_users, seed, report, sample_size=None,
+                   split_strategy="per_user_temporal"):
     """Sample complete user histories by rating budget or legacy user limit."""
     source = directory / "ratings.csv"
     user_counts, original_ratings = {}, 0
@@ -57,10 +63,12 @@ def prepare_sample(directory, max_users, seed, report, sample_size=None):
         report("data", f"Loading complete user histories: chunk {index + 1}")
     ratings = pd.concat(frames, ignore_index=True)
     movies = pd.read_csv(directory / "movies.csv", dtype={"movieId": "int32"})
+    splits = split_data(ratings, strategy=split_strategy)
     provenance = {
         "mode": "sampled_users" if len(selected) < len(universe) else "all_users",
         "seed": seed, "requested_users": max_users if sample_size is None and max_users else None,
         "sample_size": sample_size,
+        "split_strategy": split_strategy,
         "requested_ratings": 250_000 if sample_size == "250k" else None,
         "selected_users": len(selected), "source_users": len(universe),
         "source_ratings": original_ratings, "sampled_ratings": len(ratings),
@@ -72,7 +80,7 @@ def prepare_sample(directory, max_users, seed, report, sample_size=None):
                          "mtime_ns": (directory / name).stat().st_mtime_ns}
                   for name in ("ratings.csv", "movies.csv")},
     }
-    return split_data(ratings), movies, provenance
+    return splits, movies, provenance
 
 
 def main():
@@ -84,6 +92,8 @@ def main():
                         help="Rating sample preset; all uses the complete dataset")
     parser.add_argument("--variant", choices=["baseline", "improved", "both"], default="both")
     parser.add_argument("--refit-85", action="store_true")
+    parser.add_argument("--split-strategy", choices=SPLIT_STRATEGIES,
+                        default="per_user_temporal")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--run-id")
     parser.add_argument("--prepared-from", help="Reuse the exact saved splits of an earlier run")
@@ -106,7 +116,9 @@ def main():
         job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
         if (job["status"] != "queued" or job["variant"] != args.variant
                 or job["algorithms"] != algorithms
-                or job.get("sample_size") != args.sample_size):
+                or job.get("sample_size") != args.sample_size
+                or job.get("refit_85", False) != args.refit_85
+                or job.get("split_strategy", "per_user_temporal") != args.split_strategy):
             parser.error("Queued job does not match this request")
     else:
         folder.mkdir(parents=True, exist_ok=False)
@@ -114,7 +126,8 @@ def main():
     job.update(status="running", stage="data", progress=0, variant=args.variant,
                max_users=args.max_users if args.sample_size is None else None,
                sample_size=args.sample_size, seed=args.seed, algorithms=algorithms,
-               refit_85=args.refit_85, started_at=datetime.now(UTC).isoformat(),
+               refit_85=args.refit_85, split_strategy=args.split_strategy,
+               started_at=datetime.now(UTC).isoformat(),
                pid=os.getpid(), message="Preparing dataset")
     variants = ["baseline", "improved"] if args.variant == "both" else [args.variant]
     variant_index = 0
@@ -159,14 +172,31 @@ def main():
                       for name in ("train", "validation", "test")}
             movies = pd.read_parquet(previous / "data/movies.parquet")
             provenance = json.loads((previous / "provenance.json").read_text(encoding="utf-8"))
+            saved_strategy = provenance.get("split_strategy", "per_user_temporal")
+            if saved_strategy != args.split_strategy:
+                raise ValueError("Prepared data uses a different temporal split strategy.")
+            split_report = provenance.get("split_report") or {}
+            split_report.setdefault("strategy", saved_strategy)
+            for frame in splits.values():
+                frame.attrs["split_report"] = split_report
             provenance["prepared_from"] = args.prepared_from
             report("data", f"Reusing saved splits: {args.prepared_from}")
         else:
             splits, movies, provenance = prepare_sample(
                 settings.dataset_dir, args.max_users, args.seed, report,
-                sample_size=args.sample_size)
+                sample_size=args.sample_size, split_strategy=args.split_strategy)
         provenance["split_report"] = splits["train"].attrs["split_report"]
-        provenance["included_users"] = int(splits["train"].userId.nunique())
+        provenance["split_strategy"] = args.split_strategy
+        provenance["test_ratings"] = int(len(splits["test"]))
+        test_rows = splits["test"][list(RATING_DTYPES)].sort_values(
+            ["userId", "movieId"], kind="stable")
+        provenance["test_sha256"] = hashlib.sha256(
+            pd.util.hash_pandas_object(test_rows, index=False).values.tobytes()
+        ).hexdigest()
+        included_users = pd.Index(splits["train"].userId.unique())
+        for name in ("validation", "test"):
+            included_users = included_users.union(splits[name].userId.unique())
+        provenance["included_users"] = int(len(included_users))
         provenance["included_ratings"] = sum(len(frame) for frame in splits.values())
         data = folder / "data"
         data.mkdir()
@@ -198,7 +228,10 @@ def main():
                     len(ParameterGrid(method_grid)) * CV_FOLDS + 1
                     for method_grid in method_grids)
         # Freeze both variants' grids before either variant accesses Test.
-        write_json(folder / "configuration.json", {"grids": grids, "refit_85": args.refit_85})
+        write_json(folder / "configuration.json", {
+            "grids": grids, "refit_85": args.refit_85,
+            "split_strategy": args.split_strategy,
+        })
         results = {}
         for variant_index, variant in enumerate(variants):
             job["current_variant"] = variant
@@ -206,6 +239,7 @@ def main():
                 splits, movies, grids[variant], variant=variant,
                 refit_train_validation=args.refit_85, n_jobs=1, report=report,
                 algorithms=algorithms,
+                split_strategy=args.split_strategy,
             )
             write_json(folder / f"{variant}.json", results[variant])
         completed = datetime.now(UTC).isoformat()

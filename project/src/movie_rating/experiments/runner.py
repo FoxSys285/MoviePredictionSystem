@@ -17,7 +17,12 @@ from movie_rating.experiments.config import (
     default_parameter_grids,
     improvement_method_grids,
 )
-from movie_rating.experiments.data import CV_FOLDS, make_cv_folds, validate_splits
+from movie_rating.experiments.data import (
+    CV_FOLDS,
+    SPLIT_STRATEGIES,
+    make_cv_folds,
+    validate_splits,
+)
 from movie_rating.experiments.evaluation import evaluate_predictions
 
 ALGORITHM_IDS = ("linear", "xgboost", "svd", "ncf")
@@ -80,9 +85,146 @@ def grid_search_algorithm(algorithm, train, movies, parameter_grid, *, variant="
     return search
 
 
-def _score(model, frame):
+def _predict(model, frame):
     # Labels must never be present in the model's prediction inputs.
-    return evaluate_predictions(frame.rating, model.predict(frame.drop(columns="rating")))
+    predicted = np.asarray(model.predict(frame.drop(columns="rating")), dtype=np.float64)
+    if predicted.shape != (len(frame),) or not np.isfinite(predicted).all():
+        raise ValueError("Models must return one finite prediction per input row.")
+    return predicted
+
+
+def _score(model, frame):
+    return evaluate_predictions(frame.rating, _predict(model, frame))
+
+
+def _validation_window_scores(model, frame, windows):
+    scores = {}
+    for window in windows:
+        mask = ((frame.timestamp > window["start_exclusive"])
+                & (frame.timestamp <= window["end_inclusive"]))
+        subset = frame.loc[mask]
+        if subset.empty:
+            raise ValueError(f"Validation window {window['id']} contains no ratings.")
+        scores[window["id"]] = _score(model, subset)
+    return scores
+
+
+def _selection_score(overall, window_scores):
+    """Use equal-weight mean window metrics when the split has temporal windows."""
+    if not window_scores:
+        return overall
+    return {
+        metric: float(np.mean([scores[metric] for scores in window_scores.values()]))
+        for metric in ("rmse", "mae")
+    }
+
+
+def _cohort_setup(history, movies):
+    """Build leakage-safe user, movie-age, and movie-history cohort boundaries."""
+    user_counts = history.groupby("userId").size()
+    movie_counts = history.groupby("movieId").size()
+    rated_movie_counts = movie_counts.to_numpy(dtype=np.float64)
+    if movies is None:
+        movies = pd.DataFrame({"movieId": movie_counts.index})
+    metadata = movies.drop_duplicates("movieId").set_index("movieId")
+    if "year" in metadata:
+        years = pd.to_numeric(metadata.year, errors="coerce")
+    elif "title" in metadata:
+        years = pd.to_numeric(
+            metadata.title.fillna("").str.extract(r"\((\d{4})\)\s*$")[0], errors="coerce")
+    else:
+        years = pd.Series(np.nan, index=metadata.index, dtype=np.float64)
+    years = years.where(years > 0)
+    known_years = years.dropna().to_numpy(dtype=np.float64)
+    user_threshold = float(user_counts.median())
+    movie_threshold = float(np.median(rated_movie_counts)) if len(rated_movie_counts) else 0.0
+    year_threshold = float(np.median(known_years)) if len(known_years) else None
+    return {
+        "user_counts": user_counts,
+        "movie_counts": movie_counts,
+        "years": years,
+        "thresholds": {
+            "user_ratings": user_threshold,
+            "movie_ratings": movie_threshold,
+            "release_year": year_threshold,
+        },
+        "definitions": {
+            "users": {
+                "few": f"At most {user_threshold:g} ratings in the model's fit history.",
+                "many": f"More than {user_threshold:g} ratings in the model's fit history.",
+            },
+            "movie_release_year": {
+                "old": (f"Release year earlier than {year_threshold:g}." if year_threshold is not None
+                        else "No known release year threshold is available."),
+                "new": (f"Release year at or after {year_threshold:g}." if year_threshold is not None
+                        else "No known release year threshold is available."),
+                "unknown": "Release year is missing.",
+            },
+            "movie_history": {
+                "unseen": "No ratings for this movie in the model's fit history.",
+                "few": f"1 to {movie_threshold:g} ratings in the model's fit history.",
+                "many": f"More than {movie_threshold:g} ratings in the model's fit history.",
+            },
+        },
+    }
+
+
+def _cohort_masks(frame, setup):
+    user_count = frame.userId.map(setup["user_counts"]).fillna(0).to_numpy()
+    movie_count = frame.movieId.map(setup["movie_counts"]).fillna(0).to_numpy()
+    years = frame.movieId.map(setup["years"]).to_numpy(dtype=np.float64, na_value=np.nan)
+    user_threshold = setup["thresholds"]["user_ratings"]
+    movie_threshold = setup["thresholds"]["movie_ratings"]
+    year_threshold = setup["thresholds"]["release_year"]
+    return {
+        "users": {
+            "few": user_count <= user_threshold,
+            "many": user_count > user_threshold,
+        },
+        "movie_release_year": {
+            "old": np.isfinite(years) & (years < year_threshold) if year_threshold is not None
+            else np.zeros(len(frame), dtype=bool),
+            "new": np.isfinite(years) & (years >= year_threshold) if year_threshold is not None
+            else np.zeros(len(frame), dtype=bool),
+            "unknown": ~np.isfinite(years),
+        },
+        "movie_history": {
+            "unseen": movie_count == 0,
+            "few": (movie_count > 0) & (movie_count <= movie_threshold),
+            "many": movie_count > movie_threshold,
+        },
+    }
+
+
+def _evaluate_models(models, frame, setup):
+    """Score models and cohorts from one prediction pass per fitted model."""
+    masks = _cohort_masks(frame, setup)
+    groups = {
+        dimension: {
+            group: {"count": int(mask.sum()), "models": {}}
+            for group, mask in groups.items()
+        }
+        for dimension, groups in masks.items()
+    }
+    scores, by_instance = {}, {}
+    for name, model in models.items():
+        instance = id(model)
+        if instance not in by_instance:
+            predicted = _predict(model, frame)
+            overall = evaluate_predictions(frame.rating, predicted)
+            stratified = {}
+            for dimension, dimension_masks in masks.items():
+                stratified[dimension] = {}
+                for group, mask in dimension_masks.items():
+                    if mask.any():
+                        stratified[dimension][group] = evaluate_predictions(
+                            frame.rating.to_numpy()[mask], predicted[mask])
+            by_instance[instance] = overall, stratified
+        scores[name], stratified = by_instance[instance]
+        for dimension, dimension_groups in stratified.items():
+            for group, metrics in dimension_groups.items():
+                groups[dimension][group]["models"][name] = metrics
+    return scores, groups
 
 
 def _cv_metrics(search, index):
@@ -113,7 +255,8 @@ def _parameter_curve(search, parameter, default=None):
 
 
 def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
-                   refit_train_validation=False, n_jobs=1, report=None, algorithms=None):
+                   refit_train_validation=False, n_jobs=1, report=None, algorithms=None,
+                   split_strategy=None):
     """Run the selected models plus Global Mean and Bias baselines.
 
     Parameter grids can override config.py's starting grids per algorithm.
@@ -131,15 +274,31 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                            if name in chosen}
     if set(parameter_grids) != set(chosen):
         raise ValueError(f"Provide parameter grids for exactly {chosen}.")
-    validate_splits(splits)
+    if split_strategy is None:
+        split_strategy = (splits["train"].attrs.get("split_report") or {}).get(
+            "strategy", "per_user_temporal")
+    if split_strategy not in SPLIT_STRATEGIES:
+        raise ValueError(f"Unknown split strategy: {split_strategy}")
+    validate_splits(splits, strategy=split_strategy)
     train, validation, test = (splits[name] for name in ("train", "validation", "test"))
-    cv = make_cv_folds(train)
+    cv = make_cv_folds(train, strategy=split_strategy)
+    split_report = train.attrs.get("split_report") or {}
+    validation_windows = split_report.get("validation_windows", [])
     reference = GlobalMeanBaseline().fit(train)
     bias_reference = BiasBaseline().fit(train)
     train_mean = reference.mean_
     validation_metrics = {
         "global_mean": _score(reference, validation),
         "bias_baseline": _score(bias_reference, validation),
+    }
+    validation_window_metrics = {
+        name: _validation_window_scores(model, validation, validation_windows)
+        for name, model in (("global_mean", reference), ("bias_baseline", bias_reference))
+        if validation_windows
+    }
+    selection_metrics = {
+        name: _selection_score(validation_metrics[name], validation_window_metrics.get(name, {}))
+        for name in validation_metrics
     }
     models, best_parameters, final_parameters, cv_metrics, best_iterations = {}, {}, {}, {}, {}
     option_models, option_parameters, selected_options = {}, {}, {}
@@ -150,7 +309,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         if variant == "improved" and algorithm in IMPROVEMENT_METHODS:
             started = perf_counter()
             method_results, option_models[algorithm], option_parameters[algorithm] = [], {}, {}
-            option_validation = {}
+            option_selection = {}
             for method, name, method_grid in improvement_method_grids(
                     algorithm, parameter_grids[algorithm]):
                 if report is not None:
@@ -176,13 +335,16 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                         raise ValueError(f"{name} must expose a positive best_iterations_ count.")
                     final_option_parameters[model.iteration_parameter] = int(count)
                 metrics = _score(model, validation)
+                window_scores = _validation_window_scores(model, validation, validation_windows)
+                validation_window_metrics[f"option:{algorithm}:{method}"] = window_scores
+                option_selection[method] = _selection_score(metrics, window_scores)
                 option_models[algorithm][method] = model
                 option_parameters[algorithm][method] = final_option_parameters
-                option_validation[method] = metrics
                 method_results.append({
                     "id": method,
                     "name": name,
                     "validation": metrics,
+                    "validation_windows": window_scores,
                     "test": None,
                     "cv": _cv_metrics(search, index),
                     "parameters": parameters,
@@ -203,8 +365,8 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
 
             best_option = min(
                 method_results,
-                key=lambda option: (option_validation[option["id"]]["rmse"],
-                                    option_validation[option["id"]]["mae"], option["id"]),
+                key=lambda option: (option_selection[option["id"]]["rmse"],
+                                    option_selection[option["id"]]["mae"], option["id"]),
             )
             best_method = best_option["id"]
             models[algorithm] = option_models[algorithm][best_method]
@@ -214,6 +376,9 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                 best_iterations[algorithm] = best_option["best_iterations"]
             cv_metrics[algorithm] = best_option["cv"]
             validation_metrics[algorithm] = best_option["validation"]
+            validation_window_metrics[algorithm] = validation_window_metrics.get(
+                f"option:{algorithm}:{best_method}", {})
+            selection_metrics[algorithm] = option_selection[best_method]
             improvement_options[algorithm] = method_results
             selected_options[algorithm] = best_method
             search_seconds[algorithm] = perf_counter() - started
@@ -250,11 +415,24 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             final_parameters[algorithm][model.iteration_parameter] = int(count)
         models[algorithm] = model
         validation_metrics[algorithm] = _score(model, validation)
+        validation_window_metrics[algorithm] = _validation_window_scores(
+            model, validation, validation_windows)
+        selection_metrics[algorithm] = _selection_score(
+            validation_metrics[algorithm], validation_window_metrics[algorithm])
         if report is not None:
             report(f"finished:{algorithm}",
                    f"{algorithm}: Validation {validation_metrics[algorithm]}")
 
-    selected = min(validation_metrics, key=lambda name: validation_metrics[name]["rmse"])
+    selected = min(selection_metrics, key=lambda name: (
+        selection_metrics[name]["rmse"], selection_metrics[name]["mae"], name))
+    validation_models = {"global_mean": reference, "bias_baseline": bias_reference, **models}
+    for algorithm, option_by_id in option_models.items():
+        for method, model in option_by_id.items():
+            validation_models[f"option:{algorithm}:{method}"] = model
+    validation_cohorts = _cohort_setup(train, movies)
+    # Score Validation before refitting on its ratings and release the model references.
+    _, validation_group_scores = _evaluate_models(validation_models, validation, validation_cohorts)
+    del validation_models
     if refit_train_validation:
         history = pd.concat([train, validation], ignore_index=True)
         history = history.sort_values(["userId", "timestamp", "movieId"], kind="stable")
@@ -285,31 +463,50 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
     # Test is first accessed for scoring only after every tuning/refit decision.
     if report is not None:
         report("test", f"Final Test evaluation: {len(chosen)} models and two baselines")
-    test_metrics = {}
-    for name, model in models.items():
-        if name in option_models:
-            option_by_id = {option["id"]: option for option in improvement_options[name]}
-            for method, option_model in option_models[name].items():
-                option_by_id[method]["test"] = _score(option_model, test)
-            test_metrics[name] = option_by_id[selected_options[name]]["test"]
-        else:
-            test_metrics[name] = _score(model, test)
-    test_metrics["global_mean"] = _score(reference, test)
-    test_metrics["bias_baseline"] = _score(bias_reference, test)
+    test_models = {"global_mean": reference, "bias_baseline": bias_reference, **models}
+    for algorithm, option_by_id in option_models.items():
+        for method, model in option_by_id.items():
+            test_models[f"option:{algorithm}:{method}"] = model
+    test_cohorts = _cohort_setup(history, movies) if refit_train_validation else validation_cohorts
+    all_test_metrics, test_group_scores = _evaluate_models(test_models, test, test_cohorts)
+    test_metrics = {name: all_test_metrics[name] for name in models}
+    test_metrics["global_mean"] = all_test_metrics["global_mean"]
+    test_metrics["bias_baseline"] = all_test_metrics["bias_baseline"]
+    for algorithm, options in improvement_options.items():
+        for option in options:
+            option["test"] = all_test_metrics[f"option:{algorithm}:{option['id']}"]
+    cohort_metrics = {
+        "validation": {
+            "thresholds": validation_cohorts["thresholds"],
+            "definitions": validation_cohorts["definitions"],
+            "groups": validation_group_scores,
+        },
+        "test": {
+            "thresholds": test_cohorts["thresholds"],
+            "definitions": test_cohorts["definitions"],
+            "groups": test_group_scores,
+        },
+    }
     return {
         "protocol": {
-            "split": "per_user_temporal_70_15_15",
+            "split": split_report.get("protocol", "per_user_temporal_70_15_15"),
+            "split_strategy": split_strategy,
             "cv_folds": CV_FOLDS,
-            "cv": "expanding_per_user_time_folds_on_train",
+            "cv": ("expanding_global_time_folds_on_train" if split_strategy == "global_temporal"
+                   else "expanding_per_user_time_folds_on_train"),
             "scoring": list(SCORING),
             "refit_metric": "rmse",
+            "validation_selection_metric": ("mean_window_rmse" if validation_windows
+                                             else "overall_rmse"),
+            "early_stopping_metric": "pooled_validation_rmse",
+            "validation_windows": len(validation_windows),
             "refit_train_validation": refit_train_validation,
             "test_fit_scope": "train_validation" if refit_train_validation else "train",
             "baselines": ["global_mean", "bias_baseline"],
             "ensemble": False,
             "algorithms": chosen,
         },
-        "split_report": train.attrs.get("split_report"),
+        "split_report": split_report or None,
         "best_parameters": best_parameters,
         "final_parameters": final_parameters,
         "best_iterations": best_iterations,
@@ -317,7 +514,10 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         "cv": cv_metrics,
         "search_seconds": search_seconds,
         "validation": validation_metrics,
+        "validation_selection_metrics": selection_metrics,
+        "validation_windows": validation_window_metrics,
         "selected_on_validation": selected,
         "test": test_metrics,
+        "cohort_metrics": cohort_metrics,
         "global_mean": {"validation": train_mean, "test": reference.mean_},
     }

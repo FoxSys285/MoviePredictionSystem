@@ -3,8 +3,10 @@ import { BarChart3 } from "lucide-react";
 import { usePreferences } from "../lib/preferences";
 import { ExperimentCharts, type ExperimentChartRow } from "./ExperimentCharts";
 
-export function ExperimentMetricsTable({ rows, bestKey, labelTitle = "Mô hình", showBaselineComparisons = false }: {
+export function ExperimentMetricsTable({ rows, bestKey, labelTitle = "Mô hình", showBaselineComparisons = false,
+  showBaselineSummary = false }: {
   rows: ExperimentChartRow[]; bestKey?: string; labelTitle?: string; showBaselineComparisons?: boolean;
+  showBaselineSummary?: boolean;
 }) {
   const { t, language } = usePreferences();
   const [showCharts, setShowCharts] = useState(false);
@@ -15,9 +17,11 @@ export function ExperimentMetricsTable({ rows, bestKey, labelTitle = "Mô hình"
   });
   const globalMean = rows.find((row) => row.key === "global_mean");
   const biasBaseline = rows.find((row) => row.key === "bias_baseline");
-  const displayRows = showBaselineComparisons
-    ? rows.filter((row) => row.key !== "global_mean" && row.key !== "bias_baseline")
-    : rows;
+  const includeBaselineSummary = showBaselineComparisons || showBaselineSummary;
+  const showSingleBiasComparison = !includeBaselineSummary && Boolean(biasBaseline);
+  const displayRows = includeBaselineSummary
+    ? rows.filter((row) => row.key !== "global_mean" && row.key !== "bias_baseline") : rows;
+  const baselineRows = [globalMean, biasBaseline].filter((row): row is ExperimentChartRow => Boolean(row));
   const hasBaselineComparisons = showBaselineComparisons && Boolean(globalMean && biasBaseline);
   const changeFromBaseline = (value: number, baseline: number) => {
     const change = Number((baseline - value).toFixed(4));
@@ -41,13 +45,22 @@ export function ExperimentMetricsTable({ rows, bestKey, labelTitle = "Mô hình"
       </button>
     </div>
     <div className="experiment-result-table-wrap" tabIndex={0} aria-label={t("Bảng kết quả thực nghiệm")}>
-      <table className={`experiment-result-table${biasBaseline ? " has-bias-comparison" : ""}${hasBaselineComparisons ? " has-reference-comparisons" : ""}`}>
+      {includeBaselineSummary && baselineRows.length > 0 && <div className="experiment-baseline-summary"
+        role="group" aria-label={t("Chỉ số baseline")}>
+        {baselineRows.map((row) => <div className="experiment-baseline-summary-item" key={row.key}>
+          <strong>{row.label}</strong>
+          <span>Validation RMSE {metric(row.validation.rmse)} · MAE {metric(row.validation.mae)}</span>
+          <span>Test RMSE {metric(row.test.rmse)} · MAE {metric(row.test.mae)}</span>
+        </div>)}
+      </div>}
+      <table className={`experiment-result-table${biasBaseline && (showBaselineComparisons || showSingleBiasComparison)
+        ? " has-bias-comparison" : ""}${hasBaselineComparisons ? " has-reference-comparisons" : ""}`}>
         <caption>{t("RMSE và MAE càng thấp càng tốt. Test được đánh giá sau khi chốt mô hình.")}</caption>
         <thead><tr><th>{t(labelTitle)}</th><th>Validation RMSE</th><th>Validation MAE</th><th>Test RMSE</th><th>Test MAE</th>
           {showBaselineComparisons ? <>
             {globalMean && <th>{t("Global Mean (Test)")}</th>}
             {biasBaseline && <th>{t("Bias baseline (Test)")}</th>}
-          </> : biasBaseline && <th>{t("Bias baseline (Test)")}</th>}
+          </> : showSingleBiasComparison && <th>{t("Bias baseline (Test)")}</th>}
         </tr></thead>
         <tbody>{displayRows.map((row) => <tr key={row.key} className={row.key === bestKey ? "is-best" : undefined}>
           <th scope="row">{row.label}{row.key === bestKey && <span className="experiment-best-badge">{t("Tốt nhất theo Validation")}</span>}</th>
@@ -59,7 +72,7 @@ export function ExperimentMetricsTable({ rows, bestKey, labelTitle = "Mô hình"
           {showBaselineComparisons && biasBaseline && <td className="experiment-bias-comparison">
             {renderDifference(row, biasBaseline)}
           </td>}
-          {!showBaselineComparisons && biasBaseline && <td className="experiment-bias-comparison">
+          {showSingleBiasComparison && biasBaseline && <td className="experiment-bias-comparison">
             {row.key === "bias_baseline" ? t("Baseline") : <>
               {renderDifference(row, biasBaseline)}
             </>}
