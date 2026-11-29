@@ -11,7 +11,7 @@ import { usePreferences } from "../lib/preferences";
 import "../experiments.css";
 
 const sections = [
-  { id: "baseline", label: "Mô hình cơ sở", icon: Layers3 },
+  { id: "baseline", label: "Các mô hình cơ sở", icon: Layers3 },
   { id: "improved", label: "Mô hình cải tiến", icon: Sparkles },
   { id: "evaluation", label: "So sánh và đánh giá kết quả thực nghiệm", icon: BarChart3 },
 ] as const;

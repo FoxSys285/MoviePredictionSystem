@@ -75,7 +75,7 @@ const translations: Record<string, string> = {
   "Thực nghiệm": "Experiments",
   "THỰC NGHIỆM": "EXPERIMENTS",
   "Khu vực thực nghiệm mô hình": "Model experiments workspace",
-  "Mô hình cơ sở": "Baseline models",
+  "Các mô hình cơ sở": "Baseline models",
   "Mô hình cải tiến": "Improved models",
   "Mô hình (Cơ sở)": "Model (Baseline)",
   "Mô hình (Cải tiến)": "Model (Improved)",
