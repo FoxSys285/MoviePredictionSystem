@@ -23,18 +23,22 @@ class LinearRegressionBaseline(MovieAlgorithm):
         return LinearRegression(fit_intercept=options["fit_intercept"], copy_X=False,
                                 n_jobs=options["n_jobs"])
 
+    def _rich_features(self, options):
+        return self.rich_features
+
     def fit(self, ratings, movies=None):
         self.options_ = self.configuration(self.defaults)
         positive_integer("n_jobs", self.options_["n_jobs"])
         self.features_ = TabularFeatures(
-            rich=self.rich_features, smoothing=self.options_["smoothing"]).fit(ratings, movies)
+            rich=self._rich_features(self.options_),
+            smoothing=self.options_["smoothing"]).fit(ratings, movies)
         self.scaler_ = StandardScaler(copy=False)
         self.estimator_ = self._estimator(self.options_)
         with feature_buffer(len(ratings), len(self.features_.feature_names_),
                             self.features_.iter_batches(ratings, training=True)) as values:
             with limit_blas_threads(self.options_["n_jobs"]):
                 scaled = self.scaler_.fit_transform(values)
-                self.estimator_.fit(scaled, ratings.rating.to_numpy())
+                self.estimator_.fit(scaled, self.features_.training_targets(ratings))
         return self
 
     def predict(self, pairs):

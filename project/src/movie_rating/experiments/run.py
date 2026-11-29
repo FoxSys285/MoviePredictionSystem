@@ -18,21 +18,40 @@ from movie_rating.experiments.jobs import ALGORITHM_IDS, append_event, valid_run
 from movie_rating.settings import load_settings
 
 
-def prepare_sample(directory, max_users, seed, report):
-    """Uniformly sample users, then retain their complete rating histories."""
+def prepare_sample(directory, max_users, seed, report, sample_size=None):
+    """Sample complete user histories by rating budget or legacy user limit."""
     source = directory / "ratings.csv"
-    users, original_ratings = set(), 0
+    user_counts, original_ratings = {}, 0
     for chunk in pd.read_csv(source, usecols=["userId"], dtype={"userId": "int32"},
                              chunksize=500_000):
-        users.update(chunk.userId.unique())
+        users_in_chunk, counts_in_chunk = np.unique(chunk.userId.to_numpy(), return_counts=True)
+        for user_id, count in zip(users_in_chunk, counts_in_chunk):
+            user_counts[int(user_id)] = user_counts.get(int(user_id), 0) + int(count)
         original_ratings += len(chunk)
         report("data", f"Scanning user IDs: {original_ratings:,} ratings")
-    universe = np.asarray(sorted(users), dtype=np.int32)
-    selected = (np.sort(np.random.default_rng(seed).choice(
-        universe, min(max_users, len(universe)), replace=False)) if max_users else universe)
+    universe = np.asarray(sorted(user_counts), dtype=np.int32)
+    if sample_size == "all":
+        selected = universe
+    elif sample_size == "250k":
+        target_ratings = 250_000
+        candidates = np.random.default_rng(seed).permutation(universe)
+        selected_users = []
+        selected_ratings = 0
+        for user_id in candidates:
+            history_size = user_counts[int(user_id)]
+            if selected_ratings + history_size <= target_ratings:
+                selected_users.append(user_id)
+                selected_ratings += history_size
+            if selected_ratings == target_ratings:
+                break
+        selected = np.sort(np.asarray(selected_users, dtype=np.int32))
+    else:
+        selected = (np.sort(np.random.default_rng(seed).choice(
+            universe, min(max_users, len(universe)), replace=False)) if max_users else universe)
     frames = []
     for index, chunk in enumerate(pd.read_csv(source, dtype=RATING_DTYPES, chunksize=500_000)):
-        subset = chunk.loc[chunk.userId.isin(selected)] if max_users else chunk
+        use_all_ratings = sample_size == "all" or (sample_size is None and max_users == 0)
+        subset = chunk if use_all_ratings else chunk.loc[chunk.userId.isin(selected)]
         if not subset.empty:
             frames.append(subset)
         report("data", f"Loading complete user histories: chunk {index + 1}")
@@ -40,7 +59,9 @@ def prepare_sample(directory, max_users, seed, report):
     movies = pd.read_csv(directory / "movies.csv", dtype={"movieId": "int32"})
     provenance = {
         "mode": "sampled_users" if len(selected) < len(universe) else "all_users",
-        "seed": seed, "requested_users": max_users or None,
+        "seed": seed, "requested_users": max_users if sample_size is None and max_users else None,
+        "sample_size": sample_size,
+        "requested_ratings": 250_000 if sample_size == "250k" else None,
         "selected_users": len(selected), "source_users": len(universe),
         "source_ratings": original_ratings, "sampled_ratings": len(ratings),
         "selected_user_ids": selected.tolist(),
@@ -59,6 +80,8 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--max-users", type=int, default=1000, help="0 uses all users")
+    parser.add_argument("--sample-size", choices=["250k", "all"],
+                        help="Rating sample preset; all uses the complete dataset")
     parser.add_argument("--variant", choices=["baseline", "improved", "both"], default="both")
     parser.add_argument("--refit-85", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
@@ -82,13 +105,15 @@ def main():
     if args.queued:
         job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
         if (job["status"] != "queued" or job["variant"] != args.variant
-                or job["algorithms"] != algorithms):
+                or job["algorithms"] != algorithms
+                or job.get("sample_size") != args.sample_size):
             parser.error("Queued job does not match this request")
     else:
         folder.mkdir(parents=True, exist_ok=False)
         job = {"id": run_id, "created_at": datetime.now(UTC).isoformat()}
     job.update(status="running", stage="data", progress=0, variant=args.variant,
-               max_users=args.max_users, seed=args.seed, algorithms=algorithms,
+               max_users=args.max_users if args.sample_size is None else None,
+               sample_size=args.sample_size, seed=args.seed, algorithms=algorithms,
                refit_85=args.refit_85, started_at=datetime.now(UTC).isoformat(),
                pid=os.getpid(), message="Preparing dataset")
     variants = ["baseline", "improved"] if args.variant == "both" else [args.variant]
@@ -107,7 +132,7 @@ def main():
             if phase == "search" and message == f"{algorithm}: fit completed":
                 fits_completed[key] = fits_completed.get(key, 0) + 1
             search_fraction = 0.75 * fits_completed.get(key, 0) / total_fits.get(key, 1)
-            fraction = (offset + {"search": search_fraction, "validation": 0.8,
+            fraction = (offset + {"search": search_fraction, "validation": search_fraction + 0.05,
                                   "finished": 1.0, "refit": 0.95}[phase]) / len(algorithms)
         elif stage == "test":
             fraction = 0.98
@@ -138,7 +163,8 @@ def main():
             report("data", f"Reusing saved splits: {args.prepared_from}")
         else:
             splits, movies, provenance = prepare_sample(
-                settings.dataset_dir, args.max_users, args.seed, report)
+                settings.dataset_dir, args.max_users, args.seed, report,
+                sample_size=args.sample_size)
         provenance["split_report"] = splits["train"].attrs["split_report"]
         provenance["included_users"] = int(splits["train"].userId.nunique())
         provenance["included_ratings"] = sum(len(frame) for frame in splits.values())
@@ -152,7 +178,11 @@ def main():
         write_json(folder / "provenance.json", provenance)
         from sklearn.model_selection import ParameterGrid
 
-        from movie_rating.experiments.config import default_parameter_grids
+        from movie_rating.experiments.config import (
+            IMPROVEMENT_METHODS,
+            default_parameter_grids,
+            improvement_method_grids,
+        )
         from movie_rating.experiments.runner import run_experiment
 
         grids = {variant: {name: grid for name, grid in default_parameter_grids(variant).items()
@@ -161,7 +191,12 @@ def main():
             for parameters in grids[variant].values():
                 parameters["seed"] = [args.seed]
             for algorithm, grid in grids[variant].items():
-                total_fits[index, algorithm] = len(ParameterGrid(grid)) * CV_FOLDS + 1
+                method_grids = ([entry[2] for entry in improvement_method_grids(algorithm, grid)]
+                                if variant == "improved" and algorithm in IMPROVEMENT_METHODS
+                                else [grid])
+                total_fits[index, algorithm] = sum(
+                    len(ParameterGrid(method_grid)) * CV_FOLDS + 1
+                    for method_grid in method_grids)
         # Freeze both variants' grids before either variant accesses Test.
         write_json(folder / "configuration.json", {"grids": grids, "refit_85": args.refit_85})
         results = {}

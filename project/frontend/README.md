@@ -85,11 +85,20 @@ Menu thu gọn trên màn hình hẹp. Mục **Thực nghiệm** và nút nổi 
 Mục thực nghiệm đang chọn được lưu trong query `section=baseline`, `improved` hoặc
 `evaluation`; tải lại trang và nút Back/Forward giữ đúng mục tương ứng.
 Mô hình cơ sở có bốn ô chọn dạng nút: Linear Regression, XGBoost, SVD, NCF.
-Mô hình cải tiến có dropdown chọn một thuật toán (mặc định SVD), mô tả và vùng
-**Các phương án cải tiến** bên dưới. Hiện danh sách phương án rỗng cho cả bốn
-thuật toán; không đưa các ví dụ trong bản thiết kế vào dữ liệu thật. Nút chạy
-cải tiến bị khoá kèm lý do cho tới khi có phương án. Lựa chọn thuật toán của
-hai mục được giữ riêng trong lúc chuyển qua lại trên trang.
+Mô hình cải tiến có dropdown chọn một thuật toán (mặc định Linear Regression)
+và liệt kê bốn phương án: Ridge, Genre Preference, User-Item Bias, và biến thể
+kết hợp Ridge + Genre + User-Item Bias. Chạy Linear Regression sẽ chạy cả bốn
+phương án, dò `alpha` riêng trên 5 fold Train. Chọn SVD hiển thị và chạy ba
+phương án: Time-Aware Bias, SVD++, và SVD++ with Separate Regularization. Mỗi
+phương án SVD dò tham số trên 5 fold Train, chọn epoch bằng Validation và lưu
+RMSE/MAE riêng để so sánh. Hai biểu đồ đường CV RMSE/MAE theo số nhân tố
+(`factors`) hiển thị ba phương án SVD, hỗ trợ phóng to như biểu đồ alpha của
+Linear Regression. Các lượt SVD cũ chưa lưu đường CV cần chạy lại để có biểu đồ.
+XGBoost và NCF cải tiến vẫn bị khoá cho tới khi có
+phương án tương ứng. Lựa
+chọn thuật toán và cỡ mẫu của hai mục được giữ riêng trong lúc chuyển qua lại
+trên trang. Mỗi mục có thể chạy mẫu tối đa 250.000 rating hoặc toàn bộ MovieLens
+25M; mẫu 250k giữ trọn lịch sử của các user được chọn.
 Bên dưới là mô tả MovieLens và bốn CSV. Số rating, user, phim, thể loại, giai đoạn
 đánh giá và mật độ ma trận dùng thống kê từ `/api/v1/dataset`, dùng chung dữ liệu
 đã tải ở ứng dụng.
@@ -99,13 +108,25 @@ refit 85% và đánh giá Test một lần cho cả bốn mô hình cùng baseli
 Hai tiêu đề **Bộ dữ liệu sử dụng** và **Chia dữ liệu và quy trình thực nghiệm**
 có nút thu gọn/mở rộng. Nút **Chạy thực nghiệm** bên dưới quy trình khởi chạy
 đúng các thuật toán đang chọn của mục cơ sở hoặc cải tiến; mặc định lấy mẫu tối
-đa 1.000 user, seed 42, không refit 85%. Log thật, thời gian đã chạy và thanh
-tiến độ được cập nhật bên dưới. Mã lượt chạy lưu riêng cho từng mục trong
+đa 250.000 rating, seed 42, không refit 85%. Log thật, thời gian đã chạy và
+thanh tiến độ được cập nhật bên dưới. Mã lượt chạy lưu riêng cho từng mục trong
 localStorage, nên tải lại trang hoặc chuyển mục vẫn theo dõi được.
 Mục So sánh và đánh giá đọc tiến độ/kết quả từ API thực nghiệm, hiển thị phạm vi
 dữ liệu, RMSE/MAE Validation/Test của Global Mean và các mô hình, siêu tham số
 đã chọn và liên kết tải JSON. Tiến độ của lượt đang chạy được cập nhật tự động.
-Nút **Biểu đồ** ở góc trên phải bảng bật/tắt hai biểu đồ thanh RMSE và MAE.
+Nút **Biểu đồ** ở góc trên phải bảng bật/tắt biểu đồ thanh Validation/Test.
+Kết quả Linear Regression cải tiến hiện bốn phương án cùng alpha tốt nhất của từng phương án.
+Hai biểu đồ đường MAE/RMSE CV nằm dưới bảng, theo `alpha` trên trục log.
+Ba nút phía trên bộ chọn lượt chạy gồm **Kết quả thực nghiệm** (bảng hiện tại),
+**So sánh từng mô hình cải tiến** (chọn một thuật toán để so sánh các phương án),
+và **So sánh 4 thuật toán cải tiến tốt nhất** (lấy phương án tốt nhất của mỗi thuật toán).
+Phương án được chọn theo RMSE Validation thấp nhất; nếu bằng nhau dùng MAE Validation,
+không chọn theo Test. So sánh bốn thuật toán cần đủ bốn kết quả trong cùng lượt chạy.
+Hiện có kết quả phương án cho Linear Regression; các thuật toán khác chưa có dữ liệu
+để so sánh. Dữ liệu đọc từ `result.variants.improved.improvement_options.linear`,
+mỗi phần tử có `{id, name, alpha, validation, test, curve}`. `curve` chứa RMSE/MAE
+CV cho từng alpha và dùng để vẽ biểu đồ.
+Chế độ so sánh lưu trong query `comparison=overview|options|best`.
 Mỗi biểu đồ so sánh Validation/Test của đúng các mô hình trong lượt đang xem,
 có Global Mean, chú giải màu, trục bắt đầu từ 0 và giá trị chi tiết trên từng thanh.
 

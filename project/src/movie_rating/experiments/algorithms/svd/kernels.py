@@ -1,0 +1,73 @@
+"""Compiled SGD kernels for time-aware SVD and implicit-feedback SVD++."""
+
+import numpy as np
+from numba import njit
+
+
+@njit(cache=True)
+def time_epoch(users, items, values, bins, deviations, order, p, q, bu, bi, slopes,
+               time_bias, mean, rate, reg):
+    squared_error = 0.0
+    for row in order:
+        u, i, b, dev = users[row], items[row], bins[row], deviations[row]
+        prediction = mean + bu[u] + bi[i] + slopes[u] * dev + time_bias[b]
+        for f in range(p.shape[1]):
+            prediction += p[u, f] * q[i, f]
+        error = values[row] - prediction
+        squared_error += error * error
+        bu[u] += rate * (error - reg * bu[u])
+        bi[i] += rate * (error - reg * bi[i])
+        slopes[u] += rate * (error * dev - reg * slopes[u])
+        time_bias[b] += rate * (error - reg * time_bias[b])
+        for f in range(p.shape[1]):
+            old_p, old_q = p[u, f], q[i, f]
+            p[u, f] += rate * (error * old_q - reg * old_p)
+            q[i, f] += rate * (error * old_p - reg * old_q)
+    return squared_error / len(values)
+
+
+@njit(cache=True)
+def implicit_epoch(items, values, rows, row_ptr, history, history_ptr, user_order,
+                   p, q, y, bu, bi, mean, rate, reg_bias, reg_factors, reg_implicit):
+    """Exact per-rating SGD with lazy implicit updates in O(ratings * factors).
+
+    Within a user block every y_j gets the same affine update. Track its decay
+    and common shift, then materialize once per history item, avoiding a loop
+    over the full history for every observed rating.
+    """
+    squared_error = 0.0
+    factors = p.shape[1]
+    for u in user_order:
+        start, stop = history_ptr[u], history_ptr[u + 1]
+        count = stop - start
+        norm = 1.0 / np.sqrt(count)
+        total = np.zeros(factors, dtype=np.float64)
+        shift = np.zeros(factors, dtype=np.float64)
+        multiplier = 1.0
+        for h in range(start, stop):
+            for f in range(factors):
+                total[f] += y[history[h], f]
+        for position in range(row_ptr[u], row_ptr[u + 1]):
+            row = rows[position]
+            i = items[row]
+            prediction = mean + bu[u] + bi[i]
+            for f in range(factors):
+                prediction += q[i, f] * (p[u, f] + norm * total[f])
+            error = values[row] - prediction
+            squared_error += error * error
+            bu[u] += rate * (error - reg_bias * bu[u])
+            bi[i] += rate * (error - reg_bias * bi[i])
+            decay = 1.0 - rate * reg_implicit
+            multiplier *= decay
+            for f in range(factors):
+                old_p, old_q = p[u, f], q[i, f]
+                q[i, f] += rate * (error * (old_p + norm * total[f]) - reg_factors * old_q)
+                p[u, f] += rate * (error * old_q - reg_factors * old_p)
+                delta = rate * error * old_q * norm
+                total[f] = decay * total[f] + count * delta
+                shift[f] = decay * shift[f] + delta
+        for h in range(start, stop):
+            for f in range(factors):
+                j = history[h]
+                y[j, f] = multiplier * y[j, f] + shift[f]
+    return squared_error / len(values)

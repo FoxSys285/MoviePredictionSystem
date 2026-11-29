@@ -28,6 +28,7 @@ class XGBoostBaseline(MovieAlgorithm):
         "subsample": 1.0, "colsample_bytree": 1.0, "reg_lambda": 1.0,
         "reg_alpha": 0.0, "min_child_weight": 1.0, "max_bin": 256,
         "n_jobs": 4, "seed": 42, "patience": 10, "smoothing": 10.0,
+        "validation_n_estimators": 2000,
     }
 
     def fit(self, ratings, movies=None):
@@ -45,10 +46,16 @@ class XGBoostBaseline(MovieAlgorithm):
         positive_integer("n_estimators", options["n_estimators"])
         positive_integer("patience", options["patience"])
         positive_integer("n_jobs", options["n_jobs"])
+        if validation is not None:
+            positive_integer("validation_n_estimators", options["validation_n_estimators"])
         self.features_ = TabularFeatures(
             rich=self.rich_features, smoothing=options["smoothing"]).fit(ratings, movies)
         model_params = {key: value for key, value in options.items()
-                        if key not in {"seed", "smoothing", "patience"}}
+                        if key not in {"seed", "smoothing", "patience",
+                                       "validation_n_estimators"}}
+        if validation is not None:
+            model_params["n_estimators"] = max(
+                options["n_estimators"], options["validation_n_estimators"])
         callbacks = ([EarlyStopping(rounds=options["patience"], save_best=True)]
                      if validation is not None else None)
         self.estimator_ = XGBRegressor(
@@ -65,7 +72,7 @@ class XGBoostBaseline(MovieAlgorithm):
                     len(validation), len(self.features_.feature_names_),
                     self.features_.iter_batches(validation)))
                 eval_set = [(validation_features, validation.rating.to_numpy())]
-            self.estimator_.fit(features, ratings.rating.to_numpy(),
+            self.estimator_.fit(features, self.features_.training_targets(ratings),
                                 eval_set=eval_set, verbose=False)
         self.best_iterations_ = (int(self.estimator_.best_iteration) + 1
                                  if validation is not None else options["n_estimators"])

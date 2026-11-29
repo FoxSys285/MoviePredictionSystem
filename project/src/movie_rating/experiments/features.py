@@ -1,4 +1,4 @@
-"""Train-only ID maps and leave-one-out features for tabular rating regressors."""
+"""Train-only ID maps and past-only features for tabular rating regressors."""
 
 import numpy as np
 import pandas as pd
@@ -54,8 +54,8 @@ class RatingIndex:
 class TabularFeatures:
     """Smoothed user/movie means, activity, and optional content interactions.
 
-    Training rows exclude their own rating from all target-derived statistics,
-    including the global prior. Prediction uses only the fitted Train statistics.
+    Training batches are ordered by time and use statistics from earlier batches
+    only. Equal timestamps stay together. Prediction uses all fitted Train stats.
     """
 
     def __init__(self, *, rich=False, smoothing=10.0):
@@ -68,6 +68,8 @@ class TabularFeatures:
         users, items, values = self.index_.fit(ratings)
         self.total_ = float(values.sum(dtype=np.float64))
         self.rows_ = len(values)
+        self.training_frame_ = ratings
+        self.training_order_ = np.argsort(ratings.timestamp.to_numpy(), kind="stable")
         self.feature_names_ = ["user_mean", "movie_mean", "user_log_count", "movie_log_count",
                                "unknown_user", "unknown_movie"]
         for name, codes, size in (("user", users, len(self.index_.user_ids_)),
@@ -77,16 +79,21 @@ class TabularFeatures:
         self.genre_names_ = []
         if self.rich:
             self._fit_metadata(movies)
-            self.genre_count_ = np.zeros((len(self.index_.user_ids_), len(self.genre_names_)))
-            self.genre_sum_ = np.zeros_like(self.genre_count_)
+            self.genre_count_ = np.zeros(
+                (len(self.index_.user_ids_), len(self.genre_names_)), dtype=np.int32)
+            self.genre_sum_ = np.zeros_like(self.genre_count_, dtype=np.float32)
             for column in range(len(self.genre_names_)):
                 mask = self.item_genres_[items, column]
                 self.genre_count_[:, column] = np.bincount(
-                    users, weights=mask, minlength=len(self.index_.user_ids_))
+                    users, weights=mask, minlength=len(self.index_.user_ids_)).astype(np.int32)
                 self.genre_sum_[:, column] = np.bincount(
                     users, weights=mask * values, minlength=len(self.index_.user_ids_))
+            global_count = self.genre_count_.sum(axis=0, dtype=np.float64)
+            global_sum = self.genre_sum_.sum(axis=0, dtype=np.float64)
+            self.genre_mean_ = np.full(len(self.genre_names_), self.index_.mean_)
+            np.divide(global_sum, global_count, out=self.genre_mean_, where=global_count > 0)
             self.feature_names_ += [f"genre:{name}" for name in self.genre_names_]
-            self.feature_names_ += [f"preference:{name}" for name in self.genre_names_]
+            self.feature_names_ += [f"genre_preference:{name}" for name in self.genre_names_]
             self.feature_names_ += ["release_year", "missing_release_year"]
         return self
 
@@ -129,33 +136,119 @@ class TabularFeatures:
         return matrix[inverse], years[inverse], missing[inverse]
 
     def iter_batches(self, frame, *, training=False):
+        if training:
+            if frame is not self.training_frame_:
+                raise ValueError("Training features must use the exact frame passed to fit().")
+            yield from self._iter_training_batches()
+            return
         for start in range(0, len(frame), BATCH_ROWS):
-            yield self.transform(frame.iloc[start:start + BATCH_ROWS], training=training)
+            yield self.transform(frame.iloc[start:start + BATCH_ROWS])
+
+    def training_targets(self, frame):
+        """Return targets in the same chronological order as training batches."""
+        if frame is not self.training_frame_:
+            raise ValueError("Training targets must use the exact frame passed to fit().")
+        return frame.rating.to_numpy(dtype=np.float32)[self.training_order_]
+
+    def _iter_training_batches(self):
+        n_users, n_items = len(self.index_.user_ids_), len(self.index_.movie_ids_)
+        user_count = np.zeros(n_users, dtype=np.int64)
+        item_count = np.zeros(n_items, dtype=np.int64)
+        user_sum = np.zeros(n_users, dtype=np.float64)
+        item_sum = np.zeros(n_items, dtype=np.float64)
+        history_count, history_sum = 0, 0.0
+        genre_count = (np.zeros_like(self.genre_count_) if self.rich else None)
+        genre_sum = (np.zeros_like(self.genre_sum_, dtype=np.float64) if self.rich else None)
+        genre_global_count = (np.zeros(len(self.genre_names_), dtype=np.float64)
+                              if self.rich else None)
+        genre_global_sum = (np.zeros(len(self.genre_names_), dtype=np.float64)
+                            if self.rich else None)
+        timestamps = self.training_frame_.timestamp.to_numpy()
+        order = self.training_order_
+        batch_rows = min(BATCH_ROWS, max(1, (len(order) + 99) // 100))
+        start = 0
+
+        while start < len(order):
+            end = min(start + batch_rows, len(order))
+            if end < len(order):
+                boundary_time = timestamps[order[end - 1]]
+                while end < len(order) and timestamps[order[end]] == boundary_time:
+                    end += 1
+            positions = order[start:end]
+            batch = self.training_frame_.iloc[positions]
+            users, items = self.index_.transform(batch)
+            values = batch.rating.to_numpy(dtype=np.float32)
+            user_history = user_count[users]
+            item_history = item_count[items]
+            prior = history_sum / history_count if history_count else 2.75
+            prior_values = np.full(len(batch), prior, dtype=np.float64)
+            genre_global_mean = np.full(len(self.genre_names_), prior, dtype=np.float64)
+            if self.rich:
+                np.divide(genre_global_sum, genre_global_count, out=genre_global_mean,
+                          where=genre_global_count > 0)
+            movie_features = self._movie_features(batch.movieId.to_numpy()) if self.rich else None
+            yield self._features(
+                batch, users, items, user_history, user_sum[users], item_history,
+                item_sum[items], prior_values, genre_count, genre_sum, genre_global_mean,
+                movie_features=movie_features,
+            )
+
+            user_count += np.bincount(users, minlength=n_users)
+            item_count += np.bincount(items, minlength=n_items)
+            user_sum += np.bincount(users, weights=values, minlength=n_users)
+            item_sum += np.bincount(items, weights=values, minlength=n_items)
+            history_count += len(values)
+            history_sum += float(values.sum(dtype=np.float64))
+            if self.rich:
+                genres = movie_features[0]
+                for column in range(len(self.genre_names_)):
+                    mask = genres[:, column] > 0
+                    np.add.at(genre_count[:, column], users[mask], 1)
+                    np.add.at(genre_sum[:, column], users[mask], values[mask])
+                    genre_global_count[column] += np.count_nonzero(mask)
+                    genre_global_sum[column] += values[mask].sum(dtype=np.float64)
+            start = end
 
     def transform(self, frame, *, training=False):
+        if training:
+            if frame is not self.training_frame_:
+                raise ValueError("Training features must use the exact frame passed to fit().")
+            ordered = np.concatenate(list(self._iter_training_batches()), axis=0)
+            output = np.empty_like(ordered)
+            output[self.training_order_] = ordered
+            return output
         users, items = self.index_.transform(frame)
         known_u, known_i = users >= 0, items >= 0
         u, i = np.maximum(users, 0), np.maximum(items, 0)
-        uc = np.where(known_u, self.user_count_[u], 0).astype(np.float64)
-        ic = np.where(known_i, self.movie_count_[i], 0).astype(np.float64)
-        us = np.where(known_u, self.user_sum_[u], 0)
-        its = np.where(known_i, self.movie_sum_[i], 0)
-        prior = np.full(len(frame), self.index_.mean_)
-        if training:
-            target = frame.rating.to_numpy(dtype=np.float32).astype(np.float64)
-            uc, ic, us, its = uc - 1, ic - 1, us - target, its - target
-            prior = ((self.total_ - target) / (self.rows_ - 1)
-                     if self.rows_ > 1 else np.full(len(frame), 2.75))
+        user_count = np.where(known_u, self.user_count_[u], 0)
+        item_count = np.where(known_i, self.movie_count_[i], 0)
+        user_sum = np.where(known_u, self.user_sum_[u], 0)
+        item_sum = np.where(known_i, self.movie_sum_[i], 0)
+        prior = np.full(len(frame), self.index_.mean_, dtype=np.float64)
+        genre_count = self.genre_count_ if self.rich else None
+        genre_sum = self.genre_sum_ if self.rich else None
+        genre_global_mean = self.genre_mean_ if self.rich else None
+        return self._features(frame, users, items, user_count, user_sum, item_count,
+                              item_sum, prior, genre_count, genre_sum, genre_global_mean)
+
+    def _features(self, frame, users, items, user_count, user_sum, item_count,
+                  item_sum, prior, genre_count, genre_sum, genre_global_mean,
+                  *, movie_features=None):
+        known_u, known_i = users >= 0, items >= 0
+        u, i = np.maximum(users, 0), np.maximum(items, 0)
+        uc = np.asarray(user_count, dtype=np.float64)
+        ic = np.asarray(item_count, dtype=np.float64)
         smooth = self.smoothing
-        user_mean = (us + smooth * prior) / (uc + smooth)
-        movie_mean = (its + smooth * prior) / (ic + smooth)
+        user_mean = (user_sum + smooth * prior) / (uc + smooth)
+        movie_mean = (item_sum + smooth * prior) / (ic + smooth)
         columns = [user_mean, movie_mean, np.log1p(uc), np.log1p(ic), uc == 0, ic == 0]
         if self.rich:
-            genres, years, missing = self._movie_features(frame.movieId.to_numpy())
-            gc = self.genre_count_[u] * known_u[:, None]
-            gs = self.genre_sum_[u] * known_u[:, None]
-            if training:
-                gc, gs = gc - genres, gs - genres * target[:, None]
-            preference = (gs + smooth * prior[:, None]) / (gc + smooth)
-            columns += [genres, (preference - user_mean[:, None]) * genres, years, missing]
+            if movie_features is None:
+                movie_features = self._movie_features(frame.movieId.to_numpy())
+            genres, years, missing = movie_features
+            gc = genre_count[u] * known_u[:, None]
+            gs = genre_sum[u] * known_u[:, None]
+            preference = ((gs + smooth * genre_global_mean) / (gc + smooth)
+                          - genre_global_mean)
+            columns += [genres, preference * genres, years, missing]
         return np.column_stack(columns).astype(np.float32)

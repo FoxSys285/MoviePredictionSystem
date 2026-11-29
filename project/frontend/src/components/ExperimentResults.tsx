@@ -1,9 +1,13 @@
-import { useEffect, useId, useState } from "react";
-import { BarChart3 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { List, SlidersHorizontal, Trophy } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { api, apiResourceUrl } from "../lib/api";
 import { usePreferences } from "../lib/preferences";
-import { ExperimentCharts, type ExperimentChartRow } from "./ExperimentCharts";
+import type { ExperimentChartRow } from "./ExperimentCharts";
+import { rankedImprovementOptions, type ImprovementAlgorithm, type ImprovementOptionResults } from "../lib/experiment-comparison";
+import { ExperimentMetricsTable } from "./ExperimentMetricsTable";
+import { ImprovementComparison } from "./ImprovementComparison";
+import { ExperimentAlphaCharts } from "./ExperimentAlphaCharts";
 
 type Metrics = { rmse: number; mae: number };
 type Scope = {
@@ -24,7 +28,14 @@ type Job = {
   created_at: string;
   scope?: Scope;
 };
+const runStatusLabels: Record<Job["status"], string> = {
+  queued: "Đang chờ",
+  running: "Đang chạy",
+  completed: "Chạy hoàn tất",
+  failed: "Chạy thất bại",
+};
 type VariantResult = {
+  improvement_options?: ImprovementOptionResults;
   validation: Record<string, Metrics>;
   test: Record<string, Metrics>;
   best_parameters: Record<string, Record<string, unknown>>;
@@ -34,7 +45,7 @@ type Run = { job: Job; result: { scope: Scope; variants: Record<string, VariantR
 
 const names: Record<string, string> = {
   linear: "Linear Regression", xgboost: "XGBoost", svd: "SVD", ncf: "NCF",
-  global_mean: "Global Mean",
+  global_mean: "Global Mean", bias_baseline: "Bias baseline",
 };
 const phases: Record<string, string> = {
   data: "Chuẩn bị dữ liệu", search: "GridSearchCV trên Train",
@@ -42,16 +53,21 @@ const phases: Record<string, string> = {
   refit: "Refit Train + Validation", test: "Đánh giá Test", completed: "Đã hoàn tất",
 };
 
+const comparisonModes = [
+  { id: "overview", label: "Kết quả thực nghiệm", icon: List },
+  { id: "options", label: "So sánh từng mô hình cải tiến", icon: SlidersHorizontal },
+  { id: "best", label: "So sánh 4 thuật toán cải tiến tốt nhất", icon: Trophy },
+] as const;
+
 export function ExperimentResults() {
   const { t, language } = usePreferences();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const mode = comparisonModes.find((item) => item.id === params.get("comparison"))?.id || "overview";
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [selected, setSelected] = useState(params.get("run") || "");
   const [run, setRun] = useState<Run | null>(null);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
-  const [showCharts, setShowCharts] = useState(false);
-  const chartsId = useId();
   const locale = language === "vi" ? "vi-VN" : "en-US";
   const number = (value: number) => value.toLocaleString(locale);
 
@@ -76,6 +92,7 @@ export function ExperimentResults() {
         const data = await api<Run>(`/experiments/runs/${selected}`, { signal: controller.signal });
         if (controller.signal.aborted) return;
         setRun(data);
+        setJobs((current) => current?.map((job) => job.id === data.job.id ? data.job : job) ?? current);
         setError("");
         if (["running", "queued"].includes(data.job.status)) timer = setTimeout(poll, 3000);
       } catch (cause) {
@@ -93,28 +110,63 @@ export function ExperimentResults() {
     const reference = variants[0][1];
     rows.push({ key: "global_mean", label: "Global Mean", validation: reference.validation.global_mean,
       test: reference.test.global_mean });
+    if (reference.validation.bias_baseline && reference.test.bias_baseline) {
+      rows.push({ key: "bias_baseline", label: "Bias baseline",
+        validation: reference.validation.bias_baseline, test: reference.test.bias_baseline });
+    }
     for (const [variant, result] of variants) {
       for (const algorithm of ["linear", "xgboost", "svd", "ncf"]) {
         if (!result.validation[algorithm] || !result.test[algorithm]) continue;
+        if (variant === "improved") {
+          const options = rankedImprovementOptions(result.improvement_options || {}, algorithm as ImprovementAlgorithm);
+          if (options.length) {
+            for (const option of options) {
+              rows.push({ key: `improved-${algorithm}-${option.id}`,
+                label: option.name,
+                validation: option.validation, test: option.test });
+            }
+            continue;
+          }
+        }
         const name = variant === "improved" && algorithm === "linear"
           ? "Linear Regression (Ridge)" : names[algorithm];
         rows.push({ key: `${variant}-${algorithm}`,
-          label: `${t(variant === "baseline" ? "Mô hình cơ sở" : "Mô hình cải tiến")} · ${name}`,
+          label: name,
           validation: result.validation[algorithm], test: result.test[algorithm] });
       }
     }
   }
   const stage = run?.job.stage.split(":") || [];
-  const metric = (value: number) => value.toLocaleString(locale, {
-    minimumFractionDigits: 4, maximumFractionDigits: 4,
-  });
+  const linearOptions = run?.result?.variants.improved?.improvement_options?.linear;
+  const svdOptions = run?.result?.variants.improved?.improvement_options?.svd;
+  const overviewLabelTitle = variants[0]?.[0] === "baseline" ? "Mô hình (Cơ sở)" : "Mô hình (Cải tiến)";
 
   return <div className="experiment-results">
+    <div className="experiment-comparison-modes" role="group" aria-label={t("Chế độ so sánh")}>
+      {comparisonModes.map(({ id, label, icon: Icon }) => <button key={id} type="button"
+        className="button button-outline" aria-pressed={mode === id} onClick={() => setParams((previous) => {
+          const next = new URLSearchParams(previous);
+          next.set("comparison", id);
+          return next;
+        })}>
+        <Icon size={18} aria-hidden="true" /><span>{t(label)}</span>
+      </button>)}
+    </div>
     <div className="experiment-results-toolbar">
       <label>{t("Lượt thực nghiệm")}
-        <select value={selected} onChange={(event) => setSelected(event.target.value)} disabled={!jobs?.length}>
+        <select value={selected} onChange={(event) => {
+          const id = event.target.value;
+          setSelected(id);
+          setParams((previous) => {
+            const next = new URLSearchParams(previous);
+            next.set("run", id);
+            return next;
+          });
+        }} disabled={!jobs?.length}>
           {!jobs?.length && <option value="">{t("Chưa có lượt thực nghiệm")}</option>}
-          {jobs?.map((job) => <option key={job.id} value={job.id}>{job.id}</option>)}
+          {jobs?.map((job) => <option key={job.id} value={job.id}>
+            {job.id} · {t(runStatusLabels[job.status])}
+          </option>)}
         </select>
       </label>
       <button className="button button-outline" onClick={() => setRefresh((value) => value + 1)}>
@@ -142,26 +194,13 @@ export function ExperimentResults() {
           </div>)}
         </dl>
       </section>}
-      {rows.length > 0 && <>
-        <div className="experiment-result-table-toolbar">
-          <button type="button" className="button button-outline" aria-expanded={showCharts} aria-controls={chartsId}
-            onClick={() => setShowCharts((previous) => !previous)}>
-            <BarChart3 size={17} aria-hidden="true" />{t("Biểu đồ")}
-          </button>
-        </div>
-        <div className="experiment-result-table-wrap" tabIndex={0} aria-label={t("Bảng kết quả thực nghiệm")}>
-          <table className="experiment-result-table">
-            <caption>{t("RMSE và MAE càng thấp càng tốt. Test được đánh giá sau khi chốt mô hình.")}</caption>
-            <thead><tr><th>{t("Mô hình")}</th><th>Validation RMSE</th><th>Validation MAE</th><th>Test RMSE</th><th>Test MAE</th></tr></thead>
-            <tbody>{rows.map((row) => <tr key={row.key}><th scope="row">{row.label}</th>
-              <td>{metric(row.validation.rmse)}</td><td>{metric(row.validation.mae)}</td>
-              <td>{metric(row.test.rmse)}</td><td>{metric(row.test.mae)}</td>
-            </tr>)}</tbody>
-          </table>
-        </div>
-        <div id={chartsId} hidden={!showCharts}>
-          {showCharts && <ExperimentCharts rows={rows} />}
-        </div>
+      {mode === "overview" && rows.length > 0 && <>
+        <ExperimentMetricsTable rows={rows} labelTitle={overviewLabelTitle} showBaselineComparisons />
+        {linearOptions && linearOptions.length > 0
+          && <ExperimentAlphaCharts options={linearOptions} />}
+        {svdOptions && svdOptions.length > 0 && (svdOptions.some((option) => option.factor_curve?.length)
+          ? <ExperimentAlphaCharts options={svdOptions} parameter="factors" />
+          : <p role="status">{t("Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại SVD để hiển thị biểu đồ đường.")}</p>)}
         <a className="button button-outline" href={apiResourceUrl(`/experiments/runs/${selected}/result`)}>{t("Tải kết quả JSON")}</a>
         <details className="experiment-result-parameters"><summary>{t("Siêu tham số đã chọn")}</summary>
           {variants.map(([variant, result]) => <section key={variant}>
@@ -171,5 +210,9 @@ export function ExperimentResults() {
         </details>
       </>}
     </>}
+    {mode !== "overview" && !error && <ImprovementComparison mode={mode}
+      options={run?.result?.variants.improved?.improvement_options}
+      baselines={rows.filter((row) => row.key === "global_mean" || row.key === "bias_baseline")}
+      loading={!error && (jobs === null || Boolean(selected && !run) || run?.job.status === "running" || run?.job.status === "queued")} />}
   </div>;
 }

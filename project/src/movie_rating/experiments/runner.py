@@ -11,8 +11,12 @@ from sklearn.model_selection import GridSearchCV, ParameterGrid
 from sklearn.utils.validation import check_is_fitted
 
 from movie_rating.experiments.algorithms import ALGORITHM_REGISTRY, build_algorithm
-from movie_rating.experiments.baseline import GlobalMeanBaseline
-from movie_rating.experiments.config import default_parameter_grids
+from movie_rating.experiments.baseline import BiasBaseline, GlobalMeanBaseline
+from movie_rating.experiments.config import (
+    IMPROVEMENT_METHODS,
+    default_parameter_grids,
+    improvement_method_grids,
+)
 from movie_rating.experiments.data import CV_FOLDS, make_cv_folds, validate_splits
 from movie_rating.experiments.evaluation import evaluate_predictions
 
@@ -81,9 +85,36 @@ def _score(model, frame):
     return evaluate_predictions(frame.rating, model.predict(frame.drop(columns="rating")))
 
 
+def _cv_metrics(search, index):
+    return {
+        metric: {
+            "mean": float(-search.cv_results_[f"mean_test_{metric}"][index]),
+            "std": float(search.cv_results_[f"std_test_{metric}"][index]),
+        }
+        for metric in SCORING
+    }
+
+
+def _parameter_curve(search, parameter, default=None):
+    """Return paired RMSE/MAE of the best CV candidate at each parameter value."""
+    scores = {}
+    for index, candidate in enumerate(search.cv_results_["params"]):
+        parameters = candidate["parameters"]
+        value = float(parameters.get(parameter, default))
+        rmse = float(-search.cv_results_["mean_test_rmse"][index])
+        current = scores.get(value)
+        if current is None or rmse < current["rmse"]:
+            scores[value] = {
+                parameter: value,
+                "rmse": rmse,
+                "mae": float(-search.cv_results_["mean_test_mae"][index]),
+            }
+    return [scores[value] for value in sorted(scores)]
+
+
 def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                    refit_train_validation=False, n_jobs=1, report=None, algorithms=None):
-    """Run the selected models plus Global Mean using the frozen outer splits.
+    """Run the selected models plus Global Mean and Bias baselines.
 
     Parameter grids can override config.py's starting grids per algorithm.
     Ensemble fitting is not enabled in this initial protocol.
@@ -104,12 +135,93 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
     train, validation, test = (splits[name] for name in ("train", "validation", "test"))
     cv = make_cv_folds(train)
     reference = GlobalMeanBaseline().fit(train)
+    bias_reference = BiasBaseline().fit(train)
     train_mean = reference.mean_
-    validation_metrics = {"global_mean": _score(reference, validation)}
+    validation_metrics = {
+        "global_mean": _score(reference, validation),
+        "bias_baseline": _score(bias_reference, validation),
+    }
     models, best_parameters, final_parameters, cv_metrics, best_iterations = {}, {}, {}, {}, {}
+    option_models, option_parameters, selected_options = {}, {}, {}
+    improvement_options = {}
     search_seconds = {}
 
     for algorithm in chosen:
+        if variant == "improved" and algorithm in IMPROVEMENT_METHODS:
+            started = perf_counter()
+            method_results, option_models[algorithm], option_parameters[algorithm] = [], {}, {}
+            option_validation = {}
+            for method, name, method_grid in improvement_method_grids(
+                    algorithm, parameter_grids[algorithm]):
+                if report is not None:
+                    report(f"search:{algorithm}", f"GridSearchCV 5-fold: {name}")
+                search = grid_search_algorithm(
+                    algorithm, train, movies, method_grid, variant=variant,
+                    cv=cv, n_jobs=n_jobs, report=report,
+                )
+                parameters = dict(search.best_params_["parameters"])
+                index = search.best_index_
+                model = search.best_estimator_.model_
+                final_option_parameters = dict(parameters)
+                count = None
+                if model.supports_early_stopping:
+                    if report is not None:
+                        report(f"validation:{algorithm}", f"Validation / early stopping: {name}")
+                        model.report = lambda message, key=algorithm: report(
+                            f"validation:{key}", message)
+                    model.fit_with_validation(train, validation, movies)
+                    count = getattr(model, "best_iterations_", None)
+                    if (not isinstance(count, Integral) or isinstance(count, bool) or count < 1
+                            or not model.iteration_parameter):
+                        raise ValueError(f"{name} must expose a positive best_iterations_ count.")
+                    final_option_parameters[model.iteration_parameter] = int(count)
+                metrics = _score(model, validation)
+                option_models[algorithm][method] = model
+                option_parameters[algorithm][method] = final_option_parameters
+                option_validation[method] = metrics
+                method_results.append({
+                    "id": method,
+                    "name": name,
+                    "validation": metrics,
+                    "test": None,
+                    "cv": _cv_metrics(search, index),
+                    "parameters": parameters,
+                    "final_parameters": final_option_parameters,
+                })
+                if algorithm == "linear":
+                    method_results[-1].update(alpha=float(parameters["alpha"]),
+                                              curve=_parameter_curve(search, "alpha"))
+                if algorithm == "svd":
+                    method_results[-1]["factor_curve"] = _parameter_curve(
+                        search, "factors", model.defaults["factors"])
+                if count is not None:
+                    method_results[-1].update(best_iterations=int(count),
+                                              learning_curve=model.learning_curve_)
+                if report is not None:
+                    report(f"search:{algorithm}",
+                           f"{name}: best parameters={parameters}; Validation {metrics}")
+
+            best_option = min(
+                method_results,
+                key=lambda option: (option_validation[option["id"]]["rmse"],
+                                    option_validation[option["id"]]["mae"], option["id"]),
+            )
+            best_method = best_option["id"]
+            models[algorithm] = option_models[algorithm][best_method]
+            best_parameters[algorithm] = best_option["parameters"]
+            final_parameters[algorithm] = option_parameters[algorithm][best_method]
+            if "best_iterations" in best_option:
+                best_iterations[algorithm] = best_option["best_iterations"]
+            cv_metrics[algorithm] = best_option["cv"]
+            validation_metrics[algorithm] = best_option["validation"]
+            improvement_options[algorithm] = method_results
+            selected_options[algorithm] = best_method
+            search_seconds[algorithm] = perf_counter() - started
+            if report is not None:
+                report(f"finished:{algorithm}",
+                       f"{algorithm}: Validation {validation_metrics[algorithm]}")
+            continue
+
         if report is not None:
             report(f"search:{algorithm}", f"GridSearchCV 5-fold: {algorithm}")
         started = perf_counter()
@@ -123,13 +235,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         best_parameters[algorithm] = parameters
         final_parameters[algorithm] = dict(parameters)
         index = search.best_index_
-        cv_metrics[algorithm] = {
-            metric: {
-                "mean": float(-search.cv_results_[f"mean_test_{metric}"][index]),
-                "std": float(search.cv_results_[f"std_test_{metric}"][index]),
-            }
-            for metric in SCORING
-        }
+        cv_metrics[algorithm] = _cv_metrics(search, index)
         if model.supports_early_stopping:
             if report is not None:
                 report(f"validation:{algorithm}", f"Validation / early stopping: {algorithm}")
@@ -153,6 +259,19 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         history = pd.concat([train, validation], ignore_index=True)
         history = history.sort_values(["userId", "timestamp", "movieId"], kind="stable")
         for algorithm in chosen:
+            if algorithm in option_models:
+                for method in option_models[algorithm]:
+                    model = build_algorithm(
+                        algorithm, variant, **option_parameters[algorithm][method])
+                    if report is not None:
+                        report(f"refit:{algorithm}",
+                               f"Refit Train + Validation: {method}")
+                        model.report = lambda message, name=algorithm: report(
+                            f"refit:{name}", message)
+                    model.fit(history, movies)
+                    option_models[algorithm][method] = model
+                models[algorithm] = option_models[algorithm][selected_options[algorithm]]
+                continue
             models[algorithm] = build_algorithm(algorithm, variant, **final_parameters[algorithm])
             if report is not None:
                 report(f"refit:{algorithm}", f"Refit Train + Validation: {algorithm}")
@@ -161,12 +280,22 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             # Fixed epochs/tree count: no validation or test data supplied for stopping.
             models[algorithm].fit(history, movies)
         reference.fit(history)
+        bias_reference.fit(history)
 
     # Test is first accessed for scoring only after every tuning/refit decision.
     if report is not None:
-        report("test", f"Final Test evaluation: {len(chosen)} models and Global Mean")
-    test_metrics = {name: _score(model, test) for name, model in models.items()}
+        report("test", f"Final Test evaluation: {len(chosen)} models and two baselines")
+    test_metrics = {}
+    for name, model in models.items():
+        if name in option_models:
+            option_by_id = {option["id"]: option for option in improvement_options[name]}
+            for method, option_model in option_models[name].items():
+                option_by_id[method]["test"] = _score(option_model, test)
+            test_metrics[name] = option_by_id[selected_options[name]]["test"]
+        else:
+            test_metrics[name] = _score(model, test)
     test_metrics["global_mean"] = _score(reference, test)
+    test_metrics["bias_baseline"] = _score(bias_reference, test)
     return {
         "protocol": {
             "split": "per_user_temporal_70_15_15",
@@ -176,6 +305,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             "refit_metric": "rmse",
             "refit_train_validation": refit_train_validation,
             "test_fit_scope": "train_validation" if refit_train_validation else "train",
+            "baselines": ["global_mean", "bias_baseline"],
             "ensemble": False,
             "algorithms": chosen,
         },
@@ -183,6 +313,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         "best_parameters": best_parameters,
         "final_parameters": final_parameters,
         "best_iterations": best_iterations,
+        "improvement_options": improvement_options,
         "cv": cv_metrics,
         "search_seconds": search_seconds,
         "validation": validation_metrics,

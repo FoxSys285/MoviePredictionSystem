@@ -118,7 +118,7 @@ class ExperimentJobs:
         return [self.read_job(folder.name) for folder in folders[:50]
                 if (folder / "job.json").is_file() and valid_run_id(folder.name)]
 
-    def cached_preparation(self, max_users, seed):
+    def cached_preparation(self, max_users, seed, sample_size=None):
         for job in self.list_jobs():
             folder = self.root / job["id"]
             manifest = folder / "provenance.json"
@@ -126,7 +126,12 @@ class ExperimentJobs:
                 continue
             data = json.loads(manifest.read_text(encoding="utf-8"))
             source = Path(data.get("source", "")).resolve()
-            if (data.get("requested_users") != max_users or data.get("seed") != seed
+            requested_scope_matches = (
+                data.get("sample_size") == sample_size
+                if sample_size is not None
+                else data.get("sample_size") is None and data.get("requested_users") == max_users
+            )
+            if (not requested_scope_matches or data.get("seed") != seed
                     or source != self.settings.dataset_dir.resolve()):
                 continue
             unchanged = all(
@@ -140,7 +145,8 @@ class ExperimentJobs:
                 return job["id"]
         return None
 
-    def start(self, *, variant, algorithms, max_users=1000, seed=42, refit_85=False):
+    def start(self, *, variant, algorithms, max_users=1000, sample_size=None, seed=42,
+              refit_85=False):
         """Allow one active worker per variant and reuse identical active requests."""
         if (variant not in {"baseline", "improved"} or not algorithms
                 or len(algorithms) != len(set(algorithms)) or set(algorithms) - set(ALGORITHM_IDS)):
@@ -153,7 +159,9 @@ class ExperimentJobs:
                 if active["variant"] not in {variant, "both"}:
                     continue
                 if (active["variant"] == variant and active.get("algorithms") == algorithms
-                        and active.get("max_users") == max_users and active.get("seed") == seed
+                        and active.get("sample_size") == sample_size
+                        and (sample_size is not None or active.get("max_users") == max_users)
+                        and active.get("seed") == seed
                         and active.get("refit_85", False) == refit_85):
                     return active
                 raise RuntimeError("Mục này đang có thực nghiệm chạy. Vui lòng chờ hoàn tất.")
@@ -161,20 +169,25 @@ class ExperimentJobs:
                 if not (self.settings.dataset_dir / name).is_file():
                     raise FileNotFoundError(
                         "Chưa có ratings.csv và movies.csv để chạy thực nghiệm.")
-            prepared = self.cached_preparation(max_users, seed)
+            prepared = self.cached_preparation(max_users, seed, sample_size)
             run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S-") + uuid4().hex[:8]
             folder = self.root / run_id
             folder.mkdir(parents=True, exist_ok=False)
             job = {"id": run_id, "variant": variant, "algorithms": algorithms,
-                   "max_users": max_users, "seed": seed, "refit_85": refit_85,
+                   "max_users": max_users if sample_size is None else None,
+                   "sample_size": sample_size, "seed": seed, "refit_85": refit_85,
                    "status": "queued", "stage": "queued", "progress": 0,
                    "created_at": utc_now(), "message": "Đang khởi động thực nghiệm."}
             write_json(folder / "job.json", job)
             append_event(folder, "queued", job["message"])
             command = [sys.executable, "-B", "-X", "utf8", "-m",
                        "movie_rating.experiments.run", "--variant", variant,
-                       "--max-users", str(max_users), "--seed", str(seed),
-                       "--run-id", run_id, "--queued", "--algorithms", *algorithms]
+                       "--seed", str(seed), "--run-id", run_id, "--queued"]
+            if sample_size is None:
+                command += ["--max-users", str(max_users)]
+            else:
+                command += ["--sample-size", sample_size]
+            command += ["--algorithms", *algorithms]
             if refit_85:
                 command.append("--refit-85")
             if prepared:

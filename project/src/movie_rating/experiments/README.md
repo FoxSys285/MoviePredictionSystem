@@ -13,15 +13,17 @@ early stopping cần thiết cho bộ điều phối.
 
 | Thuật toán | Cơ sở | Cải tiến |
 |---|---|---|
-| Linear Regression | StandardScaler + OLS trên thống kê lịch sử | StandardScaler + Ridge L2, thêm thể loại/năm và tương tác sở thích |
+| Linear Regression | StandardScaler + OLS trên thống kê lịch sử | Bốn lựa chọn: Ridge L2, sở thích thể loại/năm, bias user-phim sparse + Ridge, và kết hợp thể loại với bias user-phim |
 | XGBoost | Histogram boosting trên thống kê lịch sử | Thêm đặc trưng nội dung/sở thích, subsampling và regularization |
-| SVD | Global mean + bias user/phim + tích nhân tố ẩn, học SGD | Khởi tạo bias có regularization, nhiều factors hơn và learning-rate decay |
+| SVD | Global mean + bias user/phim + tích nhân tố ẩn, học SGD | Ba phương án: Time-Aware Bias, SVD++, SVD++ với điều chuẩn riêng |
 | NCF | Embedding user/phim + MLP, MSE/AdamW | Thêm nhánh tích embedding, MLP sâu hơn, dropout và khởi tạo bias |
 
 Đánh giá hiệu quả từng biến thể bằng Validation/Test. Thống kê đặc trưng được
-fit riêng trên từng fold Train; các hàng huấn luyện loại chính rating của mình
-khỏi thống kê, kể cả global prior. ID được dùng làm mã tra cứu; SVD/NCF học trên
-rating quan sát, không dựng ma trận user × movie đặc hoặc điền ô trống bằng 0.
+fit riêng trên từng fold Train. Các hàng Train được sắp theo thời gian và chỉ
+dùng thống kê của những khối thời gian trước; các hàng cùng timestamp được giữ
+cùng khối. Bias baseline và Global Mean đều được báo cáo. ID được dùng làm mã
+tra cứu; SVD/NCF học trên rating quan sát, không dựng ma trận user × movie đặc
+hoặc điền ô trống bằng 0.
 
 Pandas dùng để giữ các bảng rating và thông tin phim. Các phụ thuộc đã được khai
 báo trong `project/pyproject.toml`; phiên bản cài đặt được khoá trong các file
@@ -36,7 +38,7 @@ báo trong `project/pyproject.toml`; phiên bản cài đặt được khoá tro
   `baseline` hoặc `improved`.
 - `data.py`: đọc CSV, chia dữ liệu ngoài 70/15/15 và tạo 5 fold trên Train.
 - `runner.py`: GridSearchCV, refit, đánh giá Validation và Test.
-- `baseline.py`: Global Mean dùng chung để đối chiếu cả bốn thuật toán.
+- `baseline.py`: Global Mean và Bias baseline dùng chung để đối chiếu cả bốn thuật toán.
 
 ## Hai chỉ số đánh giá
 
@@ -62,6 +64,60 @@ scores = evaluate_predictions([3.0, 4.0, 5.0], [2.0, 4.0, 4.0])
 `parameter_grids` riêng vào `run_experiment()`. Scaler chỉ áp dụng cho các mô
 hình tuyến tính. SVD/NCF có fallback từ global mean và bias khi gặp ID mới.
 
+Linear Regression ở phiên bản cải tiến chạy GridSearchCV riêng cho từng phương
+án trên cùng các fold Train. Mỗi phương án chọn `alpha` theo RMSE CV; phương án
+sở thích thể loại dùng rating Train trước đó trong fold để tính mức ưa thích của
+user theo thể loại. Phương án bias dùng one-hot sparse cho user/phim và Ridge;
+phương án kết hợp ghép các cột sparse này với đặc trưng lịch sử, thể loại và sở
+thích thể loại đã chuẩn hóa. Kết quả lưu MAE/RMSE CV theo từng `alpha` để vẽ hai
+biểu đồ đường. Validation so sánh bốn phương án, còn Test chỉ chấm từng phương án
+sau khi đã chốt tham số.
+
+SVD cải tiến chạy ba GridSearchCV riêng trên cùng năm fold Train, rồi early
+stopping riêng từng phương án bằng Validation. Chọn phương án theo RMSE
+Validation, hòa thì chọn MAE thấp hơn. `improvement_options.svd` lưu tham số CV,
+tham số refit, số epoch tốt nhất, đường học và RMSE/MAE Validation/Test của từng
+phương án. Refit 85% dùng đúng số epoch đã chốt cho từng phương án; Test không
+tham gia chọn tham số hoặc chọn phương án.
+
+`improvement_options.svd[].factor_curve` lưu điểm RMSE/MAE CV theo từng số
+nhân tố (`factors`), sắp tăng dần. Ở mỗi số nhân tố, giữ cấu hình có RMSE CV
+thấp nhất và MAE của chính cấu hình đó. Giao diện vẽ hai biểu đồ đường so sánh
+ba phương án theo số nhân tố, hỗ trợ phóng to như biểu đồ alpha của Linear
+Regression. Dữ liệu biểu đồ chỉ lấy từ CV trên Train. Lượt cũ chưa lưu
+`factor_curve` cần chạy lại SVD để có biểu đồ.
+
+- `method="time_aware_bias"`: dự đoán `μ + b_u + a_u dev_u(t) + b_i + b_i,bin(t)
+  + p_u · q_i`. `dev_u(t) = sign(d) |d|^time_beta`, với `d` là số năm so với
+  thời điểm trung bình của user trong Train. `time_bins` chia đều miền thời gian
+  Train; chỉ lưu bias của cặp phim/khoảng thời gian có quan sát. Với khoảng chưa
+  học, dùng khoảng đã học gần nhất về trước của chính phim (hoặc khoảng đầu nếu
+  truy vấn sớm hơn lịch sử phim). Tương lai dùng khoảng cuối của phim và chặn
+  drift user tại thời điểm cuối của user trong Train. `predict()` cần `timestamp`.
+- `method="svd_plus_plus"`: dự đoán `μ + b_u + b_i + q_i · (p_u +
+  |N(u)|^(-1/2) Σ y_j)`. `N(u)` là tập phim duy nhất trong Train của mỗi fold;
+  Validation/Test không bổ sung lịch sử. Một hệ số `regularization` phạt cả bias,
+  nhân tố ẩn và vector ngầm. User mới dự đoán bằng `μ + b_i`; phim mới giữ `μ + b_u`.
+- `method="separate_regularization"`: cùng công thức SVD++, dùng `reg_bias`,
+  `reg_factors`, `reg_implicit` riêng. `bias_regularization` vẫn chỉ là mức phạt
+  khởi tạo bias tùy chọn, không phải `reg_bias` của SGD. Lưới mặc định bỏ các
+  tham số không dùng ở mỗi phương án, tránh fit lặp cấu hình tương đương.
+
+SVD++ dùng SGD theo nhóm user, xáo trộn thứ tự user mỗi epoch và xáo trộn các
+rating trong từng nhóm khi khởi tạo. Cập nhật `y_j` được trì hoãn bằng phép biến
+đổi affine tương đương SGD từng rating, tránh duyệt lại toàn bộ lịch sử user
+cho mỗi rating. Sau mỗi epoch và sau khi khôi phục checkpoint, tính lại vector
+phản hồi ngầm tổng hợp để dự đoán nhất quán. Không dựng ma trận user × phim đặc.
+
+Tham khảo công thức: [Koren, Collaborative Filtering with Temporal Dynamics](https://cseweb.ucsd.edu/classes/fa17/cse291-b/reading/p447-koren.pdf)
+và [Koren, Bell, Volinsky, Matrix Factorization Techniques for Recommender Systems](https://gwern.net/doc/ai/tabular/2009-koren.pdf).
+
+Kiểm tra hồi quy số học, dữ liệu Train, early stopping và refit bằng:
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -v
+```
+
 ## Chia dữ liệu
 
 `split_data(ratings)` trả `train`, `validation`, `test`, chia riêng trong từng
@@ -86,16 +142,18 @@ giá thì báo lỗi. Fold chỉ chứa chỉ số dòng của Train, không ch�
    Cung cấp `parameter_grids` cho cả `linear`, `xgboost`, `svd`, `ncf`.
 2. GridSearchCV tự refit cấu hình tốt nhất của mỗi thuật toán trên toàn bộ Train.
    Thống kê, scaler và encoder phải fit bên trong implementation từng fold.
-3. Global Mean được fit từ Train. Validation so sánh RMSE/MAE của cả bốn mô hình
-   và Global Mean. XGBoost/SVD/NCF triển khai `fit_with_validation()` để fit lại từ
+3. Global Mean và Bias baseline được fit từ Train. Validation so sánh RMSE/MAE
+   của cả bốn mô hình và hai baseline. XGBoost/SVD/NCF triển khai `fit_with_validation()` để fit lại từ
    đầu với siêu tham số đã chọn, dùng Validation cho early stopping. Hook phải
    đặt `best_iterations_` bằng **số** epoch/cây, không phải chỉ số bắt đầu từ 0.
+   XGBoost giữ ngân sách cây nhỏ trong CV và dùng trần 2.000 cây cho lần fit
+   với Validation; refit cuối dùng số cây đã chọn.
 4. `refit_train_validation=False` mặc định. Nếu bật, refit cả bốn mô hình và
-   Global Mean trên Train + Validation. Giữ nguyên siêu tham số; XGBoost/SVD/NCF dùng
+   cả hai baseline trên Train + Validation. Giữ nguyên siêu tham số; XGBoost/SVD/NCF dùng
    số cây/epoch từ bước 3 và không dùng Test để dừng sớm. Điểm Validation đã đo
    ở bước 3 được giữ nguyên, không tính lại bằng mô hình đã học Validation.
 5. Đến cuối mới tính Test **một lần cho từng mô hình**, gồm cả bốn thuật toán và
-   Global Mean. Trả RMSE và MAE; không chọn lại siêu tham số theo Test.
+   cả hai baseline. Trả RMSE và MAE; không chọn lại siêu tham số theo Test.
 
 `run_experiment(splits, movies, parameter_grids, variant='baseline',
 refit_train_validation=False)` thực hiện quy trình trên và trả kết quả cùng
@@ -123,17 +181,22 @@ Chạy `run_project.bat`, mở **Thực nghiệm → So sánh và đánh giá k�
 chọn một hay nhiều thuật toán, rồi nhấn **Chạy thực nghiệm** dưới phần quy trình.
 Hai phần mô tả có nút thu gọn/mở rộng. Log, đồng hồ và tiến độ xuất hiện ngay
 dưới nút chạy; chuyển mục hoặc tải lại trang vẫn theo dõi được lượt đã khởi chạy.
-Web mặc định lấy tối đa 1.000 user với seed 42 và không refit 85%. Phạm vi mẫu
-được hiển thị cạnh nút chạy; không phải kết quả trên toàn bộ 25 triệu rating.
+Web mặc định lấy mẫu tối đa 250.000 rating, giữ trọn lịch sử của từng user được
+chọn để vẫn chia Train/Validation/Test theo thời gian. Có thể chọn toàn bộ dataset
+MovieLens 25M thay cho mẫu này. Cả hai lựa chọn dùng seed 42 và không refit 85%.
+Số rating thực tế của mẫu 250k có thể thấp hơn giới hạn nếu không thể thêm trọn
+lịch sử của user mà không vượt quá giới hạn.
 
 `POST /api/v1/experiments/runs` nhận `variant`, danh sách `algorithms`,
-`max_users` (10–5.000, mặc định 1.000), `seed` và `refit_85`.
+`sample_size` (`"250k"` hoặc `"all"`), `seed` và `refit_85`. Trường `max_users`
+(10–5.000, mặc định 1.000) vẫn được hỗ trợ cho các client cũ khi không gửi
+`sample_size`.
 Mỗi mục chỉ có một lượt đang chạy; gửi lại cùng cấu hình trả lượt hiện tại.
 Worker chạy riêng, ghi `job.json`, `events.jsonl`, `stdout.log`, `stderr.log`.
 `GET /runs/<id>/logs?cursor=0` (cùng prefix API) đọc tiếp bằng byte cursor;
 `/runs/<id>/logs/download` tải log đầy đủ. Tiến độ tăng theo số lần fit CV đã
 hoàn thành và các giai đoạn sau CV, không ước tính thời gian còn lại.
-Bộ chia đã lưu được dùng lại nếu seed, số user và fingerprint nguồn vẫn khớp.
+Bộ chia đã lưu được dùng lại nếu seed, phạm vi mẫu và fingerprint nguồn vẫn khớp.
 CLI hỗ trợ `--algorithms linear xgboost svd ncf` để giới hạn thuật toán cần chạy.
 
 Tham khảo API chính thức: [StandardScaler](https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html),

@@ -5,6 +5,7 @@ import { api, apiResourceUrl, ApiError } from "../lib/api";
 import { usePreferences } from "../lib/preferences";
 
 type Variant = "baseline" | "improved";
+type SampleSize = "250k" | "all";
 type Job = {
   id: string; variant: string; status: "queued" | "running" | "completed" | "failed";
   progress: number; stage: string; message: string; created_at: string; completed_at?: string;
@@ -36,8 +37,8 @@ function duration(milliseconds: number) {
     .map((value) => String(value).padStart(2, "0")).join(":");
 }
 
-export function ExperimentRunner({ variant, algorithms, onBusyChange, disabledReason }: {
-  variant: Variant; algorithms: string[]; onBusyChange: (variant: Variant, busy: boolean) => void;
+export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange, disabledReason }: {
+  variant: Variant; sampleSize: SampleSize; algorithms: string[]; onBusyChange: (variant: Variant, busy: boolean) => void;
   disabledReason?: string;
 }) {
   const { t, language } = usePreferences();
@@ -116,7 +117,7 @@ export function ExperimentRunner({ variant, algorithms, onBusyChange, disabledRe
     setError("");
     try {
       const data = await api<Job>("/experiments/runs", {
-        method: "POST", body: JSON.stringify({ variant, algorithms, max_users: 1000, seed: 42 }),
+        method: "POST", body: JSON.stringify({ variant, algorithms, sample_size: sampleSize, seed: 42 }),
       });
       // A navigation can unmount this pane while the server starts its worker.
       remember(variant, data.id);
@@ -145,7 +146,6 @@ export function ExperimentRunner({ variant, algorithms, onBusyChange, disabledRe
       {!busy && (disabledReason ? <span>{t(disabledReason)}</span>
         : !algorithms.length && <span>{t("Chọn ít nhất một thuật toán để thực nghiệm.")}</span>)}
     </div>
-    <p className="experiment-run-scope">{t("Mẫu tối đa 1.000 user, giữ đầy đủ lịch sử đánh giá. Chia 70/15/15 theo từng user; seed 42. Lượt chạy này refit trên Train 70%.")}</p>
     {error && <p role="alert" className="experiment-results-error">{t(error)}</p>}
     {(job || submitting || restoring) && <div className="experiment-run-monitor">
       <div className="experiment-run-status">

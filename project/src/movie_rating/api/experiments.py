@@ -16,6 +16,7 @@ class StartExperiment(BaseModel):
     variant: Literal["baseline", "improved"]
     algorithms: list[Literal["linear", "xgboost", "svd", "ncf"]] = Field(min_length=1, max_length=4)
     max_users: int = Field(1000, ge=10, le=5000)
+    sample_size: Literal["250k", "all"] | None = None
     seed: int = Field(42, ge=0, le=2**32 - 1)
     refit_85: bool = False
 

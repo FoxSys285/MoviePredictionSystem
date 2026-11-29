@@ -53,6 +53,7 @@ class SVDBaseline(MovieAlgorithm):
 
     def _fit(self, ratings, validation=None):
         options = self.configuration(self.defaults)
+        self.options_ = options
         factors = positive_integer("factors", options["factors"])
         epochs = positive_integer("epochs", options["epochs"])
         patience = positive_integer("patience", options["patience"])
@@ -73,25 +74,23 @@ class SVDBaseline(MovieAlgorithm):
         self.user_bias_, self.item_bias_ = fit_biases(
             users, items, values, self.index_.mean_, len(self.index_.user_ids_),
             len(self.index_.movie_ids_), epochs=options["bias_epochs"], regularization=bias_reg)
+        self._initialize_extra(ratings, users, items, values, rng)
         self.learning_curve_, self.best_iterations_ = [], epochs
         best, stale, checkpoint = float("inf"), 0, None
         for epoch in range(epochs):
-            loss = _sgd_epoch(
-                users, items, values, rng.permutation(len(values)), self.user_factors_,
-                self.item_factors_, self.user_bias_, self.item_bias_, self.index_.mean_,
-                learning_rate * decay**epoch, regularization,
-            )
+            loss = self._run_epoch(
+                users, items, values, rng, learning_rate * decay**epoch, regularization)
             if not np.isfinite(loss):
                 raise ValueError("SVD diverged; reduce learning_rate.")
+            self._refresh_prediction_state()
             row = {"epoch": epoch + 1, "online_train_rmse": float(np.sqrt(loss))}
             if validation is not None:
-                score = rmse(validation.rating, self.predict(validation))
+                score = rmse(validation.rating, self.predict(validation.drop(columns="rating")))
                 row["validation_rmse"] = score
                 if score < best - min_delta:
                     best, stale = score, 0
                     self.best_iterations_ = epoch + 1
-                    checkpoint = tuple(array.copy() for array in (
-                        self.user_factors_, self.item_factors_, self.user_bias_, self.item_bias_))
+                    checkpoint = tuple(array.copy() for array in self._state_arrays())
                 else:
                     stale += 1
             self.learning_curve_.append(row)
@@ -99,11 +98,28 @@ class SVDBaseline(MovieAlgorithm):
             if validation is not None and stale >= patience:
                 break
         if checkpoint is not None:
-            (self.user_factors_, self.item_factors_, self.user_bias_, self.item_bias_) = checkpoint
-        for array in (self.user_factors_, self.item_factors_, self.user_bias_, self.item_bias_):
+            for array, saved in zip(self._state_arrays(), checkpoint):
+                array[...] = saved
+            self._refresh_prediction_state()
+        for array in self._state_arrays():
             if not np.isfinite(array).all():
                 raise ValueError("SVD factors contain nonfinite values; reduce learning_rate.")
         return self
+
+    def _initialize_extra(self, ratings, users, items, values, rng):
+        """Hook for additional train-only parameters in improved SVD variants."""
+
+    def _run_epoch(self, users, items, values, rng, learning_rate, regularization):
+        return _sgd_epoch(
+            users, items, values, rng.permutation(len(values)), self.user_factors_,
+            self.item_factors_, self.user_bias_, self.item_bias_, self.index_.mean_,
+            learning_rate, regularization)
+
+    def _state_arrays(self):
+        return (self.user_factors_, self.item_factors_, self.user_bias_, self.item_bias_)
+
+    def _refresh_prediction_state(self):
+        """Rebuild derived state after an epoch or checkpoint restoration."""
 
     def predict(self, pairs):
         self.require_fitted("index_")
