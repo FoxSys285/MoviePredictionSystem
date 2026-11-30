@@ -60,8 +60,27 @@ function Find-NodeRuntime {
 }
 
 function Get-PortListener {
-    @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue |
-        Select-Object -ExpandProperty OwningProcess -Unique)
+    try {
+        $connections = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction Stop)
+        return @($connections | Select-Object -ExpandProperty OwningProcess -Unique)
+    } catch {
+        # Some non-elevated PowerShell sessions cannot query the TCP table through CIM.
+        # Fall back to netstat so an access error is never mistaken for a free port.
+        $netstat = Join-Path $env:SystemRoot 'System32\netstat.exe'
+        if (-not (Test-Path -LiteralPath $netstat -PathType Leaf)) {
+            throw "Cannot inspect TCP listeners for port ${Port}: $($_.Exception.Message)"
+        }
+        $lines = & $netstat -ano -p tcp 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Cannot inspect TCP listeners for port $Port using netstat."
+        }
+        $listenPattern = '^\s*TCP\s+\S+:' + [regex]::Escape([string]$Port) +
+            '\s+\S+\s+LISTENING\s+(?<pid>\d+)\s*$'
+        $owners = foreach ($line in $lines) {
+            if ($line -match $listenPattern) { [int]$Matches.pid }
+        }
+        return @($owners | Sort-Object -Unique)
+    }
 }
 
 function Get-ProcessFamily([int]$ProcessNumber) {
@@ -77,19 +96,52 @@ function Get-ProcessFamily([int]$ProcessNumber) {
 }
 
 function Test-ProjectServer([int]$ProcessNumber) {
-    $family = @(Get-ProcessFamily $ProcessNumber)
-    if (-not $family.Count -or $family[0].CommandLine -notmatch
-        '(movie_rating\.api\.app|movie-rating\.exe.*\bserve\b|movie_rating\.cli.*\bserve\b)') {
+    $manifestPath = Join-Path $taskArtifacts "last-launch-$Port.json"
+    if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+        try {
+            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+            $sameProject = [string]::Equals(
+                [string]$manifest.project_directory,
+                $taskProjectRoot,
+                [StringComparison]::OrdinalIgnoreCase
+            )
+            if ([int]$manifest.process_id -eq $ProcessNumber -and $sameProject) {
+                $health = Invoke-RestMethod `
+                    -Uri "$taskBaseUrl/api/v1/health?launch=$($manifest.server_instance)" `
+                    -TimeoutSec 2 -Headers @{ 'Cache-Control' = 'no-cache' }
+                if ($health.server_instance -eq $manifest.server_instance -and
+                    [int]$health.process_id -eq $ProcessNumber) {
+                    return $true
+                }
+            }
+        } catch { }
+    }
+
+    try {
+        $family = @(Get-ProcessFamily $ProcessNumber)
+        if (-not $family.Count -or $family[0].CommandLine -notmatch
+            '(movie_rating\.api\.app|movie-rating\.exe.*\bserve\b|movie_rating\.cli.*\bserve\b)') {
+            return $false
+        }
+        foreach ($entry in $family) {
+            $command = [string]$entry.CommandLine
+            if ($command.IndexOf($taskPython, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                $command.IndexOf($taskCli, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                return $true
+            }
+        }
+    } catch { return $false }
+    return $false
+}
+
+function Test-LaunchedProcessFamily([int]$ProcessNumber) {
+    if ($ProcessNumber -eq $taskServer.Id) { return $true }
+    try {
+        $family = @(Get-ProcessFamily $ProcessNumber)
+        return $family.ProcessId -contains $taskServer.Id
+    } catch {
         return $false
     }
-    foreach ($entry in $family) {
-        $command = [string]$entry.CommandLine
-        if ($command.IndexOf($taskPython, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
-            $command.IndexOf($taskCli, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-            return $true
-        }
-    }
-    return $false
 }
 
 function Assert-ProjectPort {
@@ -104,7 +156,7 @@ function Stop-ProjectListener {
     Assert-ProjectPort
     foreach ($processNumber in @(Get-PortListener)) {
         Write-Host "Stopping the previous project server (PID $processNumber)..."
-        Stop-Process -Id $processNumber -ErrorAction Stop
+        Stop-Process -Id $processNumber -Force -ErrorAction Stop
     }
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
         if (-not @(Get-PortListener).Count) { return }
@@ -116,15 +168,14 @@ function Stop-ProjectListener {
 function Stop-LaunchedServer {
     if (-not $taskServer) { return }
     foreach ($processNumber in @(Get-PortListener)) {
-        $family = @(Get-ProcessFamily $processNumber)
         # An older launcher must never stop a replacement launched later.
-        if ($family.ProcessId -contains $taskServer.Id) {
-            Stop-Process -Id $processNumber -ErrorAction SilentlyContinue
+        if (Test-LaunchedProcessFamily $processNumber) {
+            Stop-Process -Id $processNumber -Force -ErrorAction SilentlyContinue
         }
     }
     $taskServer.Refresh()
     if (-not $taskServer.HasExited) {
-        Stop-Process -Id $taskServer.Id -ErrorAction SilentlyContinue
+        Stop-Process -Id $taskServer.Id -Force -ErrorAction SilentlyContinue
     }
 }
 
