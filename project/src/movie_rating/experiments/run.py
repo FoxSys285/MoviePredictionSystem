@@ -217,6 +217,7 @@ def main():
         write_json(folder / "provenance.json", provenance)
         from sklearn.model_selection import ParameterGrid
 
+        from movie_rating.experiments.algorithms import ALGORITHM_REGISTRY
         from movie_rating.experiments.config import (
             IMPROVEMENT_METHODS,
             default_parameter_grids,
@@ -233,8 +234,11 @@ def main():
                 method_grids = ([entry[2] for entry in improvement_method_grids(algorithm, grid)]
                                 if variant == "improved" and algorithm in IMPROVEMENT_METHODS
                                 else [grid])
+                extra_refit = (
+                    0 if ALGORITHM_REGISTRY[variant][algorithm].supports_early_stopping else 1
+                )
                 total_fits[index, algorithm] = sum(
-                    len(ParameterGrid(method_grid)) * CV_FOLDS + 1
+                    len(ParameterGrid(method_grid)) * CV_FOLDS + extra_refit
                     for method_grid in method_grids)
         # Freeze both variants' grids before either variant accesses Test.
         write_json(folder / "configuration.json", {

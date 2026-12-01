@@ -200,6 +200,76 @@ def make_cv_folds(
     return folds
 
 
+def split_inner_temporal(
+    train_fold: pd.DataFrame,
+    strategy: str = "per_user_temporal",
+    validation_fraction: float = 0.15,
+) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+    """Split a CV training fold into past inner-train and future inner-validation.
+
+    Equal timestamps always stay together on the inner-train side. For
+    ``per_user_temporal``, every user keeps at least one row in ``inner_train``
+    (users with <2 ratings or a single timestamp stay completely in
+    ``inner_train``). Returns ``None`` if no valid non-empty inner validation
+    slice can be formed so callers can fall back to fixed-iteration ``fit()``.
+    """
+    if strategy not in SPLIT_STRATEGIES:
+        raise ValueError(f"Unknown split strategy: {strategy}")
+    if not (0.0 < validation_fraction < 0.5):
+        raise ValueError("validation_fraction must be between 0 and 0.5.")
+    if len(train_fold) < 2:
+        return None
+
+    if strategy == "global_temporal":
+        counts = train_fold.groupby("timestamp", sort=True).size()
+        times = counts.index.to_numpy(dtype=np.int64)
+        if len(times) < 2:
+            return None
+        cumulative = counts.to_numpy(dtype=np.int64).cumsum()
+        cutoff_idx = int(np.searchsorted(
+            cumulative, len(train_fold) * (1.0 - validation_fraction), side="left",
+        ))
+        cutoff_idx = min(max(cutoff_idx, 0), len(times) - 2)
+        cutoff = int(times[cutoff_idx])
+        timestamps = train_fold.timestamp.to_numpy(dtype=np.int64)
+        train_mask = timestamps <= cutoff
+        val_mask = timestamps > cutoff
+        if not train_mask.any() or not val_mask.any():
+            return None
+        return (
+            train_fold.loc[train_mask].reset_index(drop=True),
+            train_fold.loc[val_mask].reset_index(drop=True),
+        )
+
+    order = np.lexsort((
+        train_fold.movieId.to_numpy(),
+        train_fold.timestamp.to_numpy(),
+        train_fold.userId.to_numpy(),
+    ))
+    users = train_fold.userId.to_numpy()[order]
+    times = train_fold.timestamp.to_numpy()[order]
+    starts = np.r_[0, np.flatnonzero(users[1:] != users[:-1]) + 1]
+    counts = np.diff(np.r_[starts, len(order)])
+    # Hold out the tail ~validation_fraction per user while keeping >=1 row in inner_train.
+    val_counts = np.where(
+        counts >= 2,
+        np.maximum(1, np.floor(counts * validation_fraction).astype(np.int64)),
+        0,
+    )
+    cut_offsets = np.where(counts >= 2, counts - val_counts - 1, counts - 1)
+    cut_times = np.repeat(times[starts + cut_offsets], counts)
+    inner_train_sorted = times <= cut_times
+    inner_val_sorted = times > cut_times
+    if not inner_train_sorted.any() or not inner_val_sorted.any():
+        return None
+    train_idx = np.sort(order[inner_train_sorted])
+    val_idx = np.sort(order[inner_val_sorted])
+    return (
+        train_fold.iloc[train_idx].reset_index(drop=True),
+        train_fold.iloc[val_idx].reset_index(drop=True),
+    )
+
+
 def validate_splits(splits: dict[str, pd.DataFrame], strategy: str | None = None) -> None:
     """Require disjoint user/movie pairs and chronological outer splits."""
     if set(splits) != set(SPLIT_NAMES):

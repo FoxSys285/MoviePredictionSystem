@@ -13,10 +13,6 @@ from movie_rating.experiments.features import TabularFeatures
 from movie_rating.memory import feature_buffer
 
 
-def _rating_rmse(actual, predicted):
-    return float(np.sqrt(np.mean((actual - np.clip(predicted, 0.5, 5.0)) ** 2)))
-
-
 class XGBoostBaseline(MovieAlgorithm):
     """Refit from scratch for outer Validation early stopping."""
 
@@ -60,7 +56,7 @@ class XGBoostBaseline(MovieAlgorithm):
                      if validation is not None else None)
         self.estimator_ = XGBRegressor(
             **model_params, random_state=options["seed"], objective="reg:squarederror",
-            tree_method="hist", eval_metric=_rating_rmse, callbacks=callbacks,
+            tree_method="hist", eval_metric="rmse", callbacks=callbacks,
         )
         with ExitStack() as stack:
             features = stack.enter_context(feature_buffer(
@@ -78,7 +74,7 @@ class XGBoostBaseline(MovieAlgorithm):
                                  if validation is not None else options["n_estimators"])
         self.learning_curve_ = []
         if validation is not None:
-            history = self.estimator_.evals_result()["validation_0"]["_rating_rmse"]
+            history = self.estimator_.evals_result()["validation_0"]["rmse"]
             self.learning_curve_ = [{"iteration": i + 1, "validation_rmse": float(value)}
                                     for i, value in enumerate(history)]
         return self

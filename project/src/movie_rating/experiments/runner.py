@@ -22,11 +22,14 @@ from movie_rating.experiments.data import (
     CV_FOLDS,
     SPLIT_STRATEGIES,
     make_cv_folds,
+    split_inner_temporal,
     validate_splits,
 )
 from movie_rating.experiments.evaluation import evaluate_predictions
 
 ALGORITHM_IDS = ("linear", "xgboost", "svd", "ncf")
+CV_EARLY_STOPPING_ALGORITHMS = frozenset({"xgboost", "ncf"})
+CV_INNER_VALIDATION_FRACTION = 0.15
 SCORING = {
     "rmse": make_scorer(root_mean_squared_error, greater_is_better=False),
     "mae": make_scorer(mean_absolute_error, greater_is_better=False),
@@ -36,12 +39,19 @@ SCORING = {
 class MovieRegressor(RegressorMixin, BaseEstimator):
     """Clone-safe adapter: every CV fit builds features from that fold alone."""
 
-    def __init__(self, algorithm, variant="baseline", movies=None, parameters=None, report=None):
+    def __init__(
+        self, algorithm, variant="baseline", movies=None, parameters=None, report=None,
+        early_stopping=False, split_strategy="per_user_temporal",
+        inner_validation_fraction=CV_INNER_VALIDATION_FRACTION,
+    ):
         self.algorithm = algorithm
         self.variant = variant
         self.movies = movies
         self.parameters = parameters
         self.report = report
+        self.early_stopping = early_stopping
+        self.split_strategy = split_strategy
+        self.inner_validation_fraction = inner_validation_fraction
 
     def fit(self, X, y):
         training = X.drop(columns="rating", errors="ignore").copy()
@@ -51,7 +61,18 @@ class MovieRegressor(RegressorMixin, BaseEstimator):
             self.report(f"search:{self.algorithm}",
                         f"{self.algorithm}: fit {len(training):,} ratings")
             self.model_.report = lambda message: self.report(f"search:{self.algorithm}", message)
-        self.model_.fit(training, self.movies)
+        if self.early_stopping and self.model_.supports_early_stopping:
+            inner = split_inner_temporal(
+                training, strategy=self.split_strategy,
+                validation_fraction=self.inner_validation_fraction,
+            )
+            if inner is not None:
+                inner_train, inner_val = inner
+                self.model_.fit_with_validation(inner_train, inner_val, self.movies)
+            else:
+                self.model_.fit(training, self.movies)
+        else:
+            self.model_.fit(training, self.movies)
         self.n_features_in_ = X.shape[1]
         if self.report is not None:
             self.report(f"search:{self.algorithm}", f"{self.algorithm}: fit completed")
@@ -66,18 +87,37 @@ class MovieRegressor(RegressorMixin, BaseEstimator):
         return predicted
 
 
-def grid_search_algorithm(algorithm, train, movies, parameter_grid, *, variant="baseline",
-                          cv=None, n_jobs=1, report=None):
-    """Choose parameters on five Train-only folds; refit best on all Train."""
+def _best_search_result(search):
+    """Select best candidate index and parameters from GridSearchCV (with or without refit)."""
+    if hasattr(search, "best_index_"):
+        index = int(search.best_index_)
+        return index, dict(search.best_params_["parameters"])
+    ranks = np.asarray(search.cv_results_["rank_test_rmse"])
+    index = int(np.flatnonzero(ranks == 1)[0])
+    return index, dict(search.cv_results_["params"][index]["parameters"])
+
+
+def grid_search_algorithm(
+    algorithm, train, movies, parameter_grid, *, variant="baseline",
+    cv=None, n_jobs=1, report=None, early_stopping=False,
+    split_strategy="per_user_temporal",
+    inner_validation_fraction=CV_INNER_VALIDATION_FRACTION,
+    refit="rmse",
+):
+    """Choose parameters on five Train-only folds; optionally refit best on all Train."""
     candidates = list(ParameterGrid(parameter_grid))
     if not candidates:
         raise ValueError(f"Provide at least one parameter configuration for {algorithm}.")
     search = GridSearchCV(
-        estimator=MovieRegressor(algorithm, variant=variant, movies=movies, report=report),
+        estimator=MovieRegressor(
+            algorithm, variant=variant, movies=movies, report=report,
+            early_stopping=early_stopping, split_strategy=split_strategy,
+            inner_validation_fraction=inner_validation_fraction,
+        ),
         param_grid={"parameters": candidates},
         scoring=SCORING,
-        refit="rmse",
-        cv=make_cv_folds(train) if cv is None else cv,
+        refit=refit,
+        cv=make_cv_folds(train, strategy=split_strategy) if cv is None else cv,
         n_jobs=n_jobs,
         error_score="raise",
         return_train_score=False,
@@ -248,13 +288,21 @@ def _evaluate_models(models, frame, setup):
 
 
 def _cv_metrics(search, index):
-    return {
-        metric: {
+    metrics = {}
+    for metric in SCORING:
+        fold_scores = []
+        fold = 0
+        while f"split{fold}_test_{metric}" in search.cv_results_:
+            fold_scores.append(float(-search.cv_results_[f"split{fold}_test_{metric}"][index]))
+            fold += 1
+        entry = {
             "mean": float(-search.cv_results_[f"mean_test_{metric}"][index]),
             "std": float(search.cv_results_[f"std_test_{metric}"][index]),
         }
-        for metric in SCORING
-    }
+        if fold_scores:
+            entry["folds"] = fold_scores
+        metrics[metric] = entry
+    return metrics
 
 
 def _parameter_curve(search, parameter, default=None):
@@ -331,9 +379,12 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
     models, best_parameters, final_parameters, cv_metrics, best_iterations = {}, {}, {}, {}, {}
     option_models, option_parameters, selected_options = {}, {}, {}
     improvement_options = {}
-    search_seconds = {}
+    search_seconds, validation_seconds, refit_seconds = {}, {}, {}
 
     for algorithm in chosen:
+        algorithm_cls = ALGORITHM_REGISTRY[variant][algorithm]
+        use_cv_early_stopping = algorithm in CV_EARLY_STOPPING_ALGORITHMS
+        search_refit = False if algorithm_cls.supports_early_stopping else "rmse"
         if variant == "improved" and algorithm in IMPROVEMENT_METHODS:
             started = perf_counter()
             method_results, option_models[algorithm], option_parameters[algorithm] = [], {}, {}
@@ -342,19 +393,28 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                     algorithm, parameter_grids[algorithm]):
                 if report is not None:
                     report(f"search:{algorithm}", f"GridSearchCV 5-fold: {name}")
+                option_search_started = perf_counter()
                 search = grid_search_algorithm(
                     algorithm, train, movies, method_grid, variant=variant,
                     cv=cv, n_jobs=n_jobs, report=report,
+                    early_stopping=use_cv_early_stopping,
+                    split_strategy=split_strategy,
+                    refit=search_refit,
                 )
-                parameters = dict(search.best_params_["parameters"])
-                index = search.best_index_
-                model = search.best_estimator_.model_
+                option_search_seconds = perf_counter() - option_search_started
+                index, parameters = _best_search_result(search)
+                model = (
+                    build_algorithm(algorithm, variant, **parameters)
+                    if search_refit is False
+                    else search.best_estimator_.model_
+                )
                 if algorithm == "svd" and method == "svd_plus_plus_genre":
                     cv_result = _cv_metrics(search, index)
                     cv_parameters = dict(parameters)
                     factor_curve = _parameter_curve(search, "factors", model.defaults["factors"])
                     del model
                     del search
+                    option_val_started = perf_counter()
                     selected_alpha = None
                     selected_alpha_model = None
                     alpha_curve = []
@@ -399,6 +459,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                             }
                             selected_alpha_model = candidate
                     del candidate
+                    option_validation_seconds = perf_counter() - option_val_started
                     model = selected_alpha_model
                     metrics = selected_alpha["validation"]
                     window_scores = selected_alpha["validation_windows"]
@@ -423,6 +484,8 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                         "factor_curve": factor_curve,
                         "best_iterations": selected_alpha["best_iterations"],
                         "learning_curve": model.learning_curve_,
+                        "search_seconds": option_search_seconds,
+                        "validation_seconds": option_validation_seconds,
                     })
                     validation_window_metrics[f"option:{algorithm}:{method}"] = window_scores
                     option_selection[method] = selected_alpha["selection"]
@@ -435,6 +498,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                     continue
                 final_option_parameters = dict(parameters)
                 count = None
+                option_val_started = perf_counter()
                 if model.supports_early_stopping:
                     if report is not None:
                         report(f"validation:{algorithm}", f"Validation / early stopping: {name}")
@@ -447,6 +511,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                         raise ValueError(f"{name} must expose a positive best_iterations_ count.")
                     final_option_parameters[model.iteration_parameter] = int(count)
                 metrics = _score(model, validation)
+                option_validation_seconds = perf_counter() - option_val_started
                 window_scores = _validation_window_scores(model, validation, validation_windows)
                 method_selection = _selection_score(metrics, window_scores)
                 validation_window_metrics[f"option:{algorithm}:{method}"] = window_scores
@@ -463,13 +528,18 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                     "cv": _cv_metrics(search, index),
                     "parameters": parameters,
                     "final_parameters": final_option_parameters,
+                    "search_seconds": option_search_seconds,
+                    "validation_seconds": option_validation_seconds,
                 })
                 if algorithm == "linear":
                     method_results[-1].update(alpha=float(parameters["alpha"]),
                                               curve=_parameter_curve(search, "alpha"))
-                if algorithm == "svd":
+                if algorithm in {"svd", "ncf"}:
                     method_results[-1]["factor_curve"] = _parameter_curve(
                         search, "factors", model.defaults["factors"])
+                if algorithm == "xgboost":
+                    method_results[-1]["depth_curve"] = _parameter_curve(
+                        search, "max_depth", model.defaults["max_depth"])
                 if count is not None:
                     method_results[-1].update(best_iterations=int(count),
                                               learning_curve=model.learning_curve_)
@@ -496,6 +566,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             improvement_options[algorithm] = method_results
             selected_options[algorithm] = best_method
             search_seconds[algorithm] = perf_counter() - started
+            validation_seconds[algorithm] = best_option["validation_seconds"]
             if report is not None:
                 report(f"finished:{algorithm}",
                        f"{algorithm}: Validation {validation_metrics[algorithm]}")
@@ -507,14 +578,21 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         search = grid_search_algorithm(
             algorithm, train, movies, parameter_grids[algorithm], variant=variant,
             cv=cv, n_jobs=n_jobs, report=report,
+            early_stopping=use_cv_early_stopping,
+            split_strategy=split_strategy,
+            refit=search_refit,
         )
         search_seconds[algorithm] = perf_counter() - started
-        model = search.best_estimator_.model_
-        parameters = dict(search.best_params_["parameters"])
+        index, parameters = _best_search_result(search)
+        model = (
+            build_algorithm(algorithm, variant, **parameters)
+            if search_refit is False
+            else search.best_estimator_.model_
+        )
         best_parameters[algorithm] = parameters
         final_parameters[algorithm] = dict(parameters)
-        index = search.best_index_
         cv_metrics[algorithm] = _cv_metrics(search, index)
+        val_started = perf_counter()
         if model.supports_early_stopping:
             if report is not None:
                 report(f"validation:{algorithm}", f"Validation / early stopping: {algorithm}")
@@ -529,6 +607,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             final_parameters[algorithm][model.iteration_parameter] = int(count)
         models[algorithm] = model
         validation_metrics[algorithm] = _score(model, validation)
+        validation_seconds[algorithm] = perf_counter() - val_started
         validation_window_metrics[algorithm] = _validation_window_scores(
             model, validation, validation_windows)
         selection_metrics[algorithm] = _selection_score(
@@ -552,6 +631,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         history = history.sort_values(["userId", "timestamp", "movieId"], kind="stable")
         for algorithm in chosen:
             if algorithm in option_models:
+                option_by_id = {option["id"]: option for option in improvement_options[algorithm]}
                 for method in option_models[algorithm]:
                     model = build_algorithm(
                         algorithm, variant, **option_parameters[algorithm][method])
@@ -560,9 +640,13 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                                f"Refit Train + Validation: {method}")
                         model.report = lambda message, name=algorithm: report(
                             f"refit:{name}", message)
+                    refit_started = perf_counter()
                     model.fit(history, movies)
+                    option_by_id[method]["refit_seconds"] = perf_counter() - refit_started
                     option_models[algorithm][method] = model
                 models[algorithm] = option_models[algorithm][selected_options[algorithm]]
+                best_opt_id = selected_options[algorithm]
+                refit_seconds[algorithm] = option_by_id[best_opt_id]["refit_seconds"]
                 continue
             models[algorithm] = build_algorithm(algorithm, variant, **final_parameters[algorithm])
             if report is not None:
@@ -570,7 +654,9 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                 models[algorithm].report = lambda message, name=algorithm: report(
                     f"refit:{name}", message)
             # Fixed epochs/tree count: no validation or test data supplied for stopping.
+            refit_started = perf_counter()
             models[algorithm].fit(history, movies)
+            refit_seconds[algorithm] = perf_counter() - refit_started
         reference.fit(history)
         bias_reference.fit(history)
 
@@ -601,6 +687,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             "groups": test_group_scores,
         },
     }
+    cv_es_algorithms = [name for name in chosen if name in CV_EARLY_STOPPING_ALGORITHMS]
     return {
         "protocol": {
             "split": split_report.get("protocol", "per_user_temporal_70_15_15"),
@@ -608,6 +695,11 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             "cv_folds": CV_FOLDS,
             "cv": ("expanding_global_time_folds_on_train" if split_strategy == "global_temporal"
                    else "expanding_per_user_time_folds_on_train"),
+            "cv_early_stopping_algorithms": cv_es_algorithms,
+            "cv_inner_validation_fraction": (
+                CV_INNER_VALIDATION_FRACTION if cv_es_algorithms else 0.0
+            ),
+            "cv_refit_skipped_for_early_stopping": True,
             "scoring": list(SCORING),
             "refit_metric": "rmse",
             "validation_selection_metric": ("mean_window_rmse" if validation_windows
@@ -627,6 +719,8 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         "improvement_options": improvement_options,
         "cv": cv_metrics,
         "search_seconds": search_seconds,
+        "validation_seconds": validation_seconds,
+        "refit_seconds": refit_seconds,
         "validation": validation_metrics,
         "validation_selection_metrics": selection_metrics,
         "validation_windows": validation_window_metrics,

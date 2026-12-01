@@ -15,7 +15,7 @@ type ParameterSeries = { id: string; name: string; style_index: number; points: 
 
 export type MatplotlibChartRequest =
   | { kind: "experiment_metrics"; metric: "rmse" | "mae"; rows: ChartMetricRow[] }
-  | { kind: "parameter_curve"; metric: "rmse" | "mae"; parameter: "alpha" | "factors";
+  | { kind: "parameter_curve"; metric: "rmse" | "mae"; parameter: "alpha" | "factors" | "max_depth";
       axis_label: string; series: ParameterSeries[] }
   | { kind: "genre_counts"; genres: { name: string; count: number }[]; count_label: string }
   | { kind: "rating_distribution"; ratings: { rating: number; count: number }[]; count_label: string };

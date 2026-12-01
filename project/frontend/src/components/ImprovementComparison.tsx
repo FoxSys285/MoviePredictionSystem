@@ -94,6 +94,9 @@ export function ImprovementComparison({ mode, options = {}, baselines = [], load
           showBaselineComparisons={showBaselineComparisons} showBaselineSummary={showBaselineSummary} />
         {mode === "options" && algorithm === "linear"
           && <ExperimentAlphaCharts options={candidates} />}
+        {mode === "options" && algorithm === "xgboost" && (candidates.some((option) => option.depth_curve?.length)
+          ? <ExperimentAlphaCharts key="xgboost" options={candidates} parameter="max_depth" />
+          : <p role="status">{t("Lượt này chưa lưu điểm CV theo độ sâu cây. Chạy lại XGBoost để hiển thị biểu đồ đường.")}</p>)}
         {mode === "options" && algorithm === "svd" && <>
           {candidates.some((option) => option.factor_curve?.length)
             ? <ExperimentAlphaCharts key="svd-factors" options={candidates} parameter="factors" />
@@ -102,6 +105,9 @@ export function ImprovementComparison({ mode, options = {}, baselines = [], load
             && <ExperimentAlphaCharts key="svd-alpha" options={candidates.filter((option) =>
               option.validation_alpha_curve?.length)} parameter="alpha" source="validation" />}
         </>}
+        {mode === "options" && algorithm === "ncf" && (candidates.some((option) => option.factor_curve?.length)
+          ? <ExperimentAlphaCharts key="ncf" options={candidates} parameter="factors" />
+          : <p role="status">{t("Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại NCF để hiển thị biểu đồ đường.")}</p>)}
       </>
       : <div className="experiment-improvement-empty" role="status">
         <p>{t(mode === "options"

@@ -22,6 +22,7 @@ export type ImprovementOptionResult = {
   validation_selection?: ExperimentMetrics;
   alpha_selection?: "validation";
   factor_curve?: { factors: number; rmse: number; mae: number }[];
+  depth_curve?: { max_depth: number; rmse: number; mae: number }[];
 };
 // Only explicit option results from the selected run belong here. Legacy flat
 // "improved" metrics do not identify a user-configured improvement option.

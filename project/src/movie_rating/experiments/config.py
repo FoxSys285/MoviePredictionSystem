@@ -3,10 +3,17 @@
 from copy import deepcopy
 
 from movie_rating.experiments.algorithms.linear_regression import LINEAR_IMPROVEMENT_METHODS
+from movie_rating.experiments.algorithms.ncf import NCF_IMPROVEMENT_METHODS
 from movie_rating.experiments.algorithms.svd import SVD_IMPROVEMENT_METHODS
 from movie_rating.experiments.algorithms.svd.improved import SVD_GENRE_ALPHA_VALUES
+from movie_rating.experiments.algorithms.xgboost import XGBOOST_IMPROVEMENT_METHODS
 
-IMPROVEMENT_METHODS = {"linear": LINEAR_IMPROVEMENT_METHODS, "svd": SVD_IMPROVEMENT_METHODS}
+IMPROVEMENT_METHODS = {
+    "linear": LINEAR_IMPROVEMENT_METHODS,
+    "xgboost": XGBOOST_IMPROVEMENT_METHODS,
+    "svd": SVD_IMPROVEMENT_METHODS,
+    "ncf": NCF_IMPROVEMENT_METHODS,
+}
 
 BASELINE_GRIDS = {
     "linear": {"fit_intercept": [True], "smoothing": [5.0, 20.0]},
@@ -19,13 +26,16 @@ BASELINE_GRIDS = {
 IMPROVED_GRIDS = {
     "linear": {"method": [method for method, _ in LINEAR_IMPROVEMENT_METHODS],
                "alpha": [0.1, 1.0, 10.0, 100.0], "smoothing": [10.0]},
-    "xgboost": {"max_depth": [4, 6], "reg_lambda": [5.0, 10.0],
-                "n_estimators": [200], "n_jobs": [4]},
+    # Fair tuning budget: same shared CV grid as BASELINE_GRIDS for xgboost and ncf.
+    "xgboost": {"method": [method for method, _ in XGBOOST_IMPROVEMENT_METHODS],
+                "max_depth": [4, 6], "learning_rate": [0.05, 0.1],
+                "n_estimators": [150], "n_jobs": [4]},
     "svd": {"method": [method for method, _ in SVD_IMPROVEMENT_METHODS],
             "factors": [32, 64], "regularization": [0.02, 0.05], "epochs": [20],
             "time_bins": [20, 40], "time_beta": [0.4],
             "genre_alpha": list(SVD_GENRE_ALPHA_VALUES)},
-    "ncf": {"factors": [16, 32], "dropout": [0.1, 0.2], "epochs": [15]},
+    "ncf": {"method": [method for method, _ in NCF_IMPROVEMENT_METHODS],
+            "factors": [16, 32], "regularization": [0.00001, 0.0001], "epochs": [15]},
 }
 
 
@@ -54,5 +64,14 @@ def improvement_method_grids(algorithm, parameter_grid):
             if method != "time_aware_bias":
                 for key in ("time_bins", "time_beta"):
                     grid.pop(key, None)
+        elif algorithm == "xgboost":
+            if method == "content":
+                for key in ("subsample", "colsample_bytree", "reg_lambda", "reg_alpha"):
+                    grid.pop(key, None)
+        elif algorithm == "ncf":
+            if method not in {"ncf_dropout", "ncf_combined"}:
+                grid.pop("dropout", None)
+            if method not in {"ncf_bias_warmup", "ncf_combined"}:
+                grid.pop("bias_epochs", None)
         result.append((method, name, grid))
     return result

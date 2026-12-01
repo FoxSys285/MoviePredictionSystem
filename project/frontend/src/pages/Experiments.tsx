@@ -45,6 +45,32 @@ const svdImprovementOptions = [
 
 const svdProtocolNote = "Ba phương án dùng chung cách chia theo từng user: 70% Train, 15% Validation và 15% Test theo thời gian. Factors và regularization được chọn bằng 5-fold CV trên Train; Validation chọn epoch và alpha cho embedding thể loại. Test chỉ được chấm sau khi đã chốt mô hình.";
 
+const xgboostImprovementOptions = [
+  { name: "XGBoost + Subsampling & Regularization",
+    description: "Giữ đúng 6 đặc trưng lịch sử của mô hình cơ sở, nhưng thêm subsampling (subsample = 0,8; colsample_bytree = 0,8) và điều chuẩn L1/L2 (reg_lambda = 10,0; reg_alpha = 0,1) để kiểm tra tác dụng giảm overfitting." },
+  { name: "XGBoost with Genre & Release Year",
+    description: "Bổ sung 19 thể loại phim, năm phát hành và sở thích thể loại theo lịch sử quá khứ trong từng fold Train (không rò rỉ), giữ nguyên điều chuẩn mặc định của bản cơ sở để tách riêng đóng góp của đặc trưng nội dung." },
+  { name: "XGBoost + Content & Regularization",
+    description: "Kết hợp cả đặc trưng thể loại/năm phát hành/sở thích thể loại với điều chuẩn L1/L2 và subsampling trong cùng một mô hình, đánh giá khả năng cộng hưởng giữa tăng đặc trưng và kiểm soát độ phức tạp cây." },
+] as const;
+
+const xgboostProtocolNote = "Thiết kế ablation tách yếu tố (2 thay đổi đơn lẻ + 1 bản gộp = 3 phương án) để đo riêng đóng góp của điều chuẩn và đặc trưng nội dung, tránh trộn lẫn nguyên nhân. Cả ba phương án dùng chung đúng lưới tham số (max_depth, learning_rate) như bản cơ sở để đảm bảo công bằng ngân sách tuning, chạy 5-fold CV trên Train, dùng Validation cho early stopping (trần 2.000 cây) và chấm Test sau khi chốt mô hình.";
+
+const ncfImprovementOptions = [
+  { name: "NCF + Embedding Product (NeuMF)",
+    description: "Chỉ bật nhánh tích phần tử u * i nối cùng [u, i] trước tầng MLP 1 lớp ẩn, kiểm tra tác dụng của tương tác nhân tử tuyến tính mà không đổi các thành phần khác." },
+  { name: "NCF with Movie Metadata",
+    description: "Chỉ nối thêm vector 19 thể loại và năm phát hành chuẩn hóa (tính riêng trên Train trong từng fold) vào đầu vào MLP, giữ nguyên cơ chế fallback cold-start để đo tác động lên các phim ít lượt đánh giá." },
+  { name: "NCF + Hidden Dropout",
+    description: "Chỉ bật Dropout (0,2) ở tầng ẩn MLP để kiểm soát hiện tượng overfitting sớm được ghi nhận trên đường học của NCF cơ sở." },
+  { name: "NCF + Bias Warm-up",
+    description: "Chỉ khởi tạo trước bias người dùng và bias phim bằng 5 vòng lặp điều chuẩn (bias_epochs = 5) trước khi huấn luyện AdamW để ổn định điểm khởi đầu." },
+  { name: "NCF Combined (NeuMF + Metadata + Dropout + Warm-up)",
+    description: "Tổ hợp đầy đủ cả bốn cải tiến (nhánh tích u * i, metadata phim, Dropout tầng ẩn 0,2 và khởi tạo bias warm-up 5 vòng) trên cùng lưới tham số chung với bản cơ sở." },
+] as const;
+
+const ncfProtocolNote = "Thiết kế ablation tách yếu tố (4 thay đổi đơn lẻ + 1 bản tổ hợp = 5 phương án) để xác định chính xác từng thành phần đóng góp bao nhiêu và kiểm tra hiệu ứng tương tác khi gộp chung. Cả năm phương án dùng chung đúng lưới (factors, regularization) như NCF cơ sở để công bằng ngân sách tuning, chạy 5-fold CV trên Train, chọn epoch bằng early stopping trên Validation và chấm Test sau cùng.";
+
 type ModelSection = "baseline" | "improved";
 type AlgorithmId = typeof algorithms[number]["id"];
 type SampleSize = "250k" | "all";
@@ -76,7 +102,13 @@ export function Experiments({ dataset, datasetLoading }: { dataset: Dataset | nu
   const [baselineSampleSize, setBaselineSampleSize] = useState<SampleSize>("250k");
   const [improvedSampleSize, setImprovedSampleSize] = useState<SampleSize>("250k");
   const availableImprovementOptions = improvedAlgorithm === "linear" ? linearImprovementOptions
-    : improvedAlgorithm === "svd" ? svdImprovementOptions : [];
+    : improvedAlgorithm === "xgboost" ? xgboostImprovementOptions
+      : improvedAlgorithm === "svd" ? svdImprovementOptions
+        : ncfImprovementOptions;
+  const improvementProtocolNote = improvedAlgorithm === "svd" ? svdProtocolNote
+    : improvedAlgorithm === "xgboost" ? xgboostProtocolNote
+      : improvedAlgorithm === "ncf" ? ncfProtocolNote
+        : "Bốn phương án chạy tự động trên cùng dữ liệu chia theo thời gian. Mỗi phương án tự chọn alpha (mức điều chuẩn) tốt nhất bằng 5-fold CV theo thời gian trên tập Train; Validation và Test không tham gia chọn alpha.";
   const modelSection = selected.id === "evaluation" ? null : selected.id;
   const [running, setRunning] = useState<Record<ModelSection, boolean>>({ baseline: false, improved: false });
   const onBusyChange = useCallback((variant: ModelSection, busy: boolean) => {
@@ -133,7 +165,7 @@ export function Experiments({ dataset, datasetLoading }: { dataset: Dataset | nu
             </div>
             {availableImprovementOptions.length > 0 ? <>
               <p className="experiment-improvement-options-note">
-                {t(improvedAlgorithm === "svd" ? svdProtocolNote : "Bốn phương án chạy tự động trên cùng dữ liệu chia theo thời gian. Mỗi phương án tự chọn alpha (mức điều chuẩn) tốt nhất bằng 5-fold CV theo thời gian trên tập Train; Validation và Test không tham gia chọn alpha.")}
+                {t(improvementProtocolNote)}
               </p>
               <ul className="experiment-improvement-option-list">
                 {availableImprovementOptions.map((option) => <li key={option.name}>

@@ -14,9 +14,9 @@ early stopping cần thiết cho bộ điều phối.
 | Thuật toán | Cơ sở | Cải tiến |
 |---|---|---|
 | Linear Regression | StandardScaler + OLS trên thống kê lịch sử | Bốn lựa chọn: Ridge L2, sở thích thể loại/năm, bias user-phim sparse + Ridge, và kết hợp thể loại với bias user-phim |
-| XGBoost | Histogram boosting trên thống kê lịch sử | Thêm đặc trưng nội dung/sở thích, subsampling và regularization |
+| XGBoost | Histogram boosting trên thống kê lịch sử | Ba phương án trên cùng lưới `(max_depth, learning_rate)`: Subsampling & Regularization, Genre & Release Year, và kết hợp Content & Regularization |
 | SVD | Global mean + bias user/phim + tích nhân tố ẩn, học SGD | Ba phương án: Time-Aware Bias, SVD++, và SVD++ kết hợp embedding thể loại |
-| NCF | Embedding user/phim + MLP, MSE/AdamW | Thêm nhánh tích embedding, MLP sâu hơn, dropout và khởi tạo bias |
+| NCF | Embedding user/phim + MLP, MSE/AdamW | Năm phương án trên cùng lưới `(factors, regularization)`: nhánh tích `u * i` (NeuMF), metadata phim (thể loại + năm chuẩn hóa trên Train), Dropout tầng ẩn (`0.2`), Bias Warm-up (`bias_epochs=5`), và tổ hợp đầy đủ |
 
 Đánh giá hiệu quả từng biến thể bằng Validation/Test. Thống kê đặc trưng được
 fit riêng trên từng fold Train. Các hàng Train được sắp theo thời gian và chỉ
@@ -36,8 +36,8 @@ báo trong `project/pyproject.toml`; phiên bản cài đặt được khoá tro
   thứ tự các dòng đầu vào.
 - `registry.py`: chọn bằng ID `linear`, `xgboost`, `svd`, `ncf` và phiên bản
   `baseline` hoặc `improved`.
-- `data.py`: đọc CSV, chia dữ liệu ngoài 70/15/15 và tạo 5 fold trên Train.
-- `runner.py`: GridSearchCV, refit, đánh giá Validation và Test.
+- `data.py`: đọc CSV, chia dữ liệu ngoài 70/15/15, tạo 5 fold trên Train và `split_inner_temporal()` (tách 85/15 nội bộ trong `train_fold` cho early stopping không rò rỉ trong CV của XGBoost và NCF).
+- `runner.py`: GridSearchCV (bỏ `refit` thừa khi `supports_early_stopping=True`; XGBoost/NCF dùng inner early stopping trong CV còn Linear/SVD giữ giao thức CV cố định), đánh giá Validation/Test và ghi thời gian `search_seconds`, `validation_seconds`, `refit_seconds`.
 - `baseline.py`: Global Mean và Bias baseline dùng chung để đối chiếu cả bốn thuật toán.
 
 ## Hai chỉ số đánh giá

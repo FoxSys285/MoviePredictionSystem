@@ -198,9 +198,11 @@ export function ExperimentResults() {
   }
   const stage = run?.job.stage.split(":") || [];
   const linearOptions = run?.result?.variants.improved?.improvement_options?.linear;
+  const xgboostOptions = run?.result?.variants.improved?.improvement_options?.xgboost;
   const svdOptions = rankedImprovementOptions(
     run?.result?.variants.improved?.improvement_options || {}, "svd",
   );
+  const ncfOptions = run?.result?.variants.improved?.improvement_options?.ncf;
   const genreSvdOption = svdOptions.find((option) => option.id === "svd_plus_plus_genre");
   const genreMovieHistory = run?.result?.variants.improved?.cohort_metrics?.test?.groups?.movie_history;
   const overviewLabelTitle = variants[0]?.[0] === "baseline" ? "Mô hình (Cơ sở)" : "Mô hình (Cải tiến)";
@@ -303,14 +305,20 @@ export function ExperimentResults() {
         <ExperimentMetricsTable rows={rows} labelTitle={overviewLabelTitle} showBaselineComparisons />
         {linearOptions && linearOptions.length > 0
           && <ExperimentAlphaCharts options={linearOptions} />}
+        {xgboostOptions && xgboostOptions.length > 0 && (xgboostOptions.some((option) => option.depth_curve?.length)
+          ? <ExperimentAlphaCharts key="xgboost" options={xgboostOptions} parameter="max_depth" />
+          : <p role="status">{t("Lượt này chưa lưu điểm CV theo độ sâu cây. Chạy lại XGBoost để hiển thị biểu đồ đường.")}</p>)}
         {svdOptions.length > 0 && <>
           {svdOptions.some((option) => option.factor_curve?.length)
-            ? <ExperimentAlphaCharts options={svdOptions} parameter="factors" />
+            ? <ExperimentAlphaCharts key="svd-factors" options={svdOptions} parameter="factors" />
             : <p role="status">{t("Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại SVD để hiển thị biểu đồ đường.")}</p>}
           {svdOptions.some((option) => option.validation_alpha_curve?.length)
-            && <ExperimentAlphaCharts options={svdOptions.filter((option) =>
+            && <ExperimentAlphaCharts key="svd-alpha" options={svdOptions.filter((option) =>
               option.validation_alpha_curve?.length)} parameter="alpha" source="validation" />}
         </>}
+        {ncfOptions && ncfOptions.length > 0 && (ncfOptions.some((option) => option.factor_curve?.length)
+          ? <ExperimentAlphaCharts key="ncf" options={ncfOptions} parameter="factors" />
+          : <p role="status">{t("Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại NCF để hiển thị biểu đồ đường.")}</p>)}
         {genreSvdOption && genreMovieHistory && <section className="experiment-cohort-results">
           <h3>{t("SVD++ + Genre Embeddings · sai số Test theo lịch sử đánh giá phim")}</h3>
           <div className="experiment-result-table-wrap" tabIndex={0}>

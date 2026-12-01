@@ -206,8 +206,10 @@ def experiment_router(settings):
                         "included_ratings": scope.get("included_ratings"),
                         "split_strategy": actual_strategy,
                     }
-                    for key in ("alpha", "curve", "factor_curve", "validation_alpha_curve",
-                                "validation_selection", "alpha_selection"):
+                    for key in ("alpha", "curve", "factor_curve", "depth_curve",
+                                "validation_alpha_curve", "validation_selection",
+                                "alpha_selection", "search_seconds", "validation_seconds",
+                                "refit_seconds"):
                         if key in option:
                             item[key] = option[key]
                     options[algorithm].append(item)
