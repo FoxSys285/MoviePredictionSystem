@@ -128,7 +128,15 @@ class ExperimentJobs:
 
     def read_job(self, run_id):
         folder = self.folder(run_id)
-        job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
+        try:
+            job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raise FileNotFoundError("Không đọc được lượt thực nghiệm.")
+        legacy_message = str(job.get("message", ""))
+        if "experiments moved to Colab" in legacy_message or "Local training stopped" in legacy_message:
+            job["message"] = (
+                "Tiến trình huấn luyện local đã dừng trước khi hoàn tất."
+            )
         process = self.processes.get(run_id)
         if process is not None and process.poll() is not None:
             self.processes.pop(run_id, None)
@@ -150,11 +158,25 @@ class ExperimentJobs:
     def list_jobs(self, limit=50):
         if not self.root.exists():
             return []
-        folders = sorted((path for path in self.root.iterdir() if path.is_dir()), reverse=True)
+        folders = []
+        for path in self.root.iterdir():
+            try:
+                if path.is_dir():
+                    folders.append(path)
+            except OSError:
+                continue
+        folders = sorted(folders, reverse=True)
         if limit is not None:
             folders = folders[:limit]
-        return [self.read_job(folder.name) for folder in folders
-                if (folder / "job.json").is_file() and valid_run_id(folder.name)]
+        jobs = []
+        for folder in folders:
+            try:
+                if not valid_run_id(folder.name) or not (folder / "job.json").is_file():
+                    continue
+                jobs.append(self.read_job(folder.name))
+            except (OSError, FileNotFoundError, json.JSONDecodeError):
+                continue
+        return jobs
 
     def cached_preparation(self, max_users, seed, sample_size=None,
                            split_strategy="per_user_temporal"):

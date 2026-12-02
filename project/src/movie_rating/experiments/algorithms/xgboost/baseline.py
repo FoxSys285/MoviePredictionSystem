@@ -24,7 +24,7 @@ class XGBoostBaseline(MovieAlgorithm):
         "subsample": 1.0, "colsample_bytree": 1.0, "reg_lambda": 1.0,
         "reg_alpha": 0.0, "min_child_weight": 1.0, "max_bin": 256,
         "n_jobs": 4, "seed": 42, "patience": 10, "smoothing": 10.0,
-        "validation_n_estimators": 2000,
+        "validation_n_estimators": 2000, "device": "auto",
     }
 
     def fit(self, ratings, movies=None):
@@ -35,6 +35,7 @@ class XGBoostBaseline(MovieAlgorithm):
         return self._fit(ratings, movies, validation)
 
     def _fit(self, ratings, movies, validation=None):
+        import xgboost
         from xgboost import XGBRegressor
         from xgboost.callback import EarlyStopping
 
@@ -42,6 +43,21 @@ class XGBoostBaseline(MovieAlgorithm):
         positive_integer("n_estimators", options["n_estimators"])
         positive_integer("patience", options["patience"])
         positive_integer("n_jobs", options["n_jobs"])
+        requested_device = options["device"]
+        if requested_device not in {"auto", "cpu", "cuda"}:
+            raise ValueError("device must be auto, cpu, or cuda.")
+        if requested_device in {"auto", "cuda"}:
+            import torch
+
+            cuda_available = (torch.cuda.is_available()
+                              and bool(xgboost.build_info().get("USE_CUDA", False)))
+            device = "cuda" if cuda_available else "cpu"
+        else:
+            device = requested_device
+        if requested_device == "cuda" and device != "cuda":
+            raise ValueError("CUDA was requested but is not available in PyTorch and XGBoost.")
+        self.device_ = device
+        self.emit_progress(f"XGBoost training on {self.device_}.")
         if validation is not None:
             positive_integer("validation_n_estimators", options["validation_n_estimators"])
         self.features_ = TabularFeatures(
@@ -49,6 +65,7 @@ class XGBoostBaseline(MovieAlgorithm):
         model_params = {key: value for key, value in options.items()
                         if key not in {"seed", "smoothing", "patience",
                                        "validation_n_estimators"}}
+        model_params["device"] = device
         if validation is not None:
             model_params["n_estimators"] = max(
                 options["n_estimators"], options["validation_n_estimators"])

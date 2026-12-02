@@ -7,8 +7,8 @@ early stopping cần thiết cho bộ điều phối.
 | Thư mục | Thư viện sử dụng |
 |---|---|
 | `algorithms/linear_regression/` | scikit-learn |
-| `algorithms/xgboost/` | XGBoost |
-| `algorithms/svd/` | NumPy, Numba; SciPy cho dữ liệu sparse khi cần |
+| `algorithms/xgboost/` | XGBoost; CUDA khi cả PyTorch và XGBoost hỗ trợ |
+| `algorithms/svd/` | NumPy, Numba trên CPU; PyTorch mini-batch trên CUDA; SciPy cho dữ liệu sparse khi cần |
 | `algorithms/ncf/` | PyTorch |
 
 | Thuật toán | Cơ sở | Cải tiến |
@@ -28,6 +28,11 @@ hoặc điền ô trống bằng 0.
 Pandas dùng để giữ các bảng rating và thông tin phim. Các phụ thuộc đã được khai
 báo trong `project/pyproject.toml`; phiên bản cài đặt được khoá trong các file
 `requirements-lock.txt` và `requirements-torch-*.txt`. Dùng môi trường `project/.venv`.
+NCF và SVD dùng `device="auto"`: tự chọn CUDA khi PyTorch nhận được GPU; XGBoost
+cần thêm bản cài có hỗ trợ CUDA. Nếu thiếu hỗ trợ, các mô hình tự chạy CPU. SVD
+CUDA cập nhật theo mini-batch để tận dụng GPU; kết quả có thể khác backend CPU do
+cách cập nhật theo mini-batch thay cho SGD tuần tự. Tiến trình fit ghi thiết bị
+đang dùng.
 
 ## Giao diện cài đặt
 
@@ -118,11 +123,11 @@ phim chưa có rating trong lịch sử fit, phim có ít rating và phim có nh
 Khi refit 85%, các nhóm được tính lại từ Train + Validation. Giao diện kết quả
 hiển thị các nhóm này cho SVD++ kết hợp embedding thể loại.
 
-SVD++ dùng SGD theo nhóm user, xáo trộn thứ tự user mỗi epoch và xáo trộn các
-rating trong từng nhóm khi khởi tạo. Cập nhật `y_j` được trì hoãn bằng phép biến
-đổi affine tương đương SGD từng rating, tránh duyệt lại toàn bộ lịch sử user
-cho mỗi rating. Sau mỗi epoch và sau khi khôi phục checkpoint, tính lại vector
-phản hồi ngầm tổng hợp để dự đoán nhất quán. Không dựng ma trận user × phim đặc.
+Backend CPU của SVD++ dùng SGD theo nhóm user, xáo trộn thứ tự user mỗi epoch và
+xáo trộn các rating trong từng nhóm khi khởi tạo. Cập nhật `y_j` được trì hoãn
+bằng phép biến đổi affine tương đương SGD từng rating, tránh duyệt lại toàn bộ
+lịch sử user cho mỗi rating. Backend CUDA dùng cập nhật mini-batch vector hóa.
+Cả hai backend đều tránh dựng ma trận user × phim đặc.
 
 Tham khảo công thức: [Koren, Collaborative Filtering with Temporal Dynamics](https://cseweb.ucsd.edu/classes/fa17/cse291-b/reading/p447-koren.pdf)
 và [Koren, Bell, Volinsky, Matrix Factorization Techniques for Recommender Systems](https://gwern.net/doc/ai/tabular/2009-koren.pdf).

@@ -150,6 +150,9 @@ class SVDImproved(SVDBaseline):
         return np.sign(delta) * np.abs(delta) ** self.time_beta_
 
     def _run_epoch(self, users, items, values, rng, learning_rate, regularization):
+        if self.device_.type == "cuda":
+            return self._run_gpu_epoch(users, items, values, rng, learning_rate,
+                                       regularization)
         if self.options_["method"] == "time_aware_bias":
             return time_epoch(
                 users, items, values, self.train_time_indices_, self.train_deviations_,
@@ -171,6 +174,17 @@ class SVDImproved(SVDBaseline):
             self.user_factors_, self.item_factors_, self.implicit_factors_,
             self.user_bias_, self.item_bias_, self.index_.mean_, learning_rate,
             *self.regularizations_)
+
+    def _gpu_state_names(self):
+        names = list(super()._gpu_state_names())
+        method = self.options_["method"]
+        if method == "time_aware_bias":
+            names.extend(("user_time_slope_", "item_time_bias_"))
+        else:
+            names.append("implicit_factors_")
+            if method == "svd_plus_plus_genre":
+                names.append("genre_factors_")
+        return tuple(names)
 
     def _state_arrays(self):
         if self.options_["method"] == "time_aware_bias":

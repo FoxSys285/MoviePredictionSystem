@@ -153,6 +153,10 @@ def main():
             key = (variant_index, algorithm)
             if phase == "search" and message == f"{algorithm}: fit completed":
                 fits_completed[key] = fits_completed.get(key, 0) + 1
+            job["search_counts"] = {
+                "algorithm": algorithm, "fits_completed": fits_completed.get(key, 0),
+                "fits_planned": total_fits.get(key, 0),
+            }
             search_fraction = 0.75 * fits_completed.get(key, 0) / total_fits.get(key, 1)
             fraction = (offset + {"search": search_fraction, "validation": search_fraction + 0.05,
                                   "finished": 1.0, "refit": 0.95}[phase]) / len(algorithms)

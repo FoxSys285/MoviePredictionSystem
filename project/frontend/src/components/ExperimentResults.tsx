@@ -53,7 +53,7 @@ type VariantResult = {
   best_iterations: Record<string, number>;
 };
 type Run = { job: Job; result: { scope: Scope; variants: Record<string, VariantResult> } | null };
-type SampleFilter = "250k" | "25m" | "all";
+type SampleFilter = "250k" | "25m";
 type SplitStrategy = "per_user_temporal" | "global_temporal";
 type ComparisonHistory = {
   run_count: number;
@@ -92,7 +92,7 @@ export function ExperimentResults() {
   const [run, setRun] = useState<Run | null>(null);
   const [sampleFilter, setSampleFilter] = useState<SampleFilter>(() => {
     const value = params.get("sample_size");
-    return value === "25m" || value === "all" ? value : "250k";
+    return value === "25m" ? "25m" : "250k";
   });
   const [splitStrategy, setSplitStrategy] = useState<SplitStrategy>(() =>
     params.get("split_strategy") === "global_temporal" ? "global_temporal" : "per_user_temporal");
@@ -105,6 +105,18 @@ export function ExperimentResults() {
   const score = (value: number) => value.toLocaleString(locale, {
     minimumFractionDigits: 4, maximumFractionDigits: 4,
   });
+  const matchesSampleFilter = (job: Job) => {
+    const scope = job.scope;
+    const is25m = job.sample_size === "all"
+      || scope?.sample_size === "all"
+      || scope?.mode === "all_users";
+    return sampleFilter === "25m" ? is25m : !is25m && (
+      job.sample_size === "250k"
+      || scope?.sample_size === "250k"
+      || scope?.requested_ratings === 250_000
+    );
+  };
+  const filteredJobs = jobs?.filter(matchesSampleFilter) ?? null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -112,10 +124,13 @@ export function ExperimentResults() {
     api<Job[]>("/experiments/runs", { signal: controller.signal }).then((data) => {
       if (controller.signal.aborted) return;
       setJobs(data);
-      setSelected((previous) => data.some((job) => job.id === previous) ? previous : data[0]?.id || "");
+      setSelected((previous) => {
+        const visible = data.filter(matchesSampleFilter);
+        return visible.some((job) => job.id === previous) ? previous : visible[0]?.id || "";
+      });
     }).catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); });
     return () => controller.abort();
-  }, [refresh]);
+  }, [refresh, sampleFilter]);
 
   useEffect(() => {
     if (mode !== "overview" || !selected) {
@@ -228,6 +243,20 @@ export function ExperimentResults() {
       </button>)}
     </div>
     <div className="experiment-results-toolbar">
+      <label>{t("Số lượng dữ liệu")}
+        <select value={sampleFilter} onChange={(event) => {
+          const value = event.target.value as SampleFilter;
+          setSampleFilter(value);
+          setParams((previous) => {
+            const next = new URLSearchParams(previous);
+            next.set("sample_size", value);
+            return next;
+          });
+        }}>
+          <option value="250k">{t("250k mẫu")}</option>
+          <option value="25m">{t("25m mẫu")}</option>
+        </select>
+      </label>
       {mode === "overview" ? <label>{t("Lượt thực nghiệm")}
           <select value={selected} onChange={(event) => {
             const id = event.target.value;
@@ -237,27 +266,13 @@ export function ExperimentResults() {
               next.set("run", id);
               return next;
             });
-          }} disabled={!jobs?.length}>
-            {!jobs?.length && <option value="">{t("Chưa có lượt thực nghiệm")}</option>}
-            {jobs?.map((job) => <option key={job.id} value={job.id}>
+          }} disabled={!filteredJobs?.length}>
+            {!filteredJobs?.length && <option value="">{t("Chưa có lượt thực nghiệm")}</option>}
+            {filteredJobs?.map((job) => <option key={job.id} value={job.id}>
               {job.name || job.id} · {t(runStatusLabels[job.status])}
             </option>)}
           </select>
-        </label> : <label>{t("So sánh theo số lượng mẫu")}
-          <select value={sampleFilter} onChange={(event) => {
-            const value = event.target.value as SampleFilter;
-            setSampleFilter(value);
-            setParams((previous) => {
-              const next = new URLSearchParams(previous);
-              next.set("sample_size", value);
-              return next;
-            });
-          }}>
-            <option value="250k">{t("250k mẫu")}</option>
-            <option value="25m">{t("25m mẫu")}</option>
-            <option value="all">{t("Nhóm mẫu mới nhất")}</option>
-          </select>
-        </label>}
+        </label> : null}
       {mode !== "overview" && <label>{t("Cách chia dữ liệu")}
         <select value={splitStrategy} onChange={(event) => {
           const value = event.target.value as SplitStrategy;
@@ -278,7 +293,10 @@ export function ExperimentResults() {
     </div>
     {error && <p role="alert" className="experiment-results-error">{t(error)}</p>}
     {!error && mode === "overview" && jobs === null && <p role="status">{t("Đang tải kết quả thực nghiệm...")}</p>}
-    {!error && mode === "overview" && jobs?.length === 0 && <p>{t("Chưa có lượt thực nghiệm được lưu.")}</p>}
+    {!error && mode === "overview" && jobs !== null && filteredJobs?.length === 0
+      && <p>{t("Chưa có lượt thực nghiệm {sample} được lưu.", {
+        sample: sampleFilter === "25m" ? "25m" : "250k",
+      })}</p>}
     {mode === "overview" && run && <>
       <p className="experiment-results-status" role="status" aria-live="polite">
         {t(run.job.status === "completed" ? "Đã hoàn tất" : run.job.status === "failed" ? "Thực nghiệm gặp lỗi" : "Đang chạy thực nghiệm")}
@@ -359,7 +377,7 @@ export function ExperimentResults() {
       historyRunCount={historyComparison?.run_count || 0}
       showBaselineComparisons
       showBaselineSummary
-      showSourceSize={sampleFilter === "all"}
+      showSourceSize={sampleFilter === "25m"}
       loading={historyLoading} />}
   </div>;
 }

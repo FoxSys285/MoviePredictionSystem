@@ -42,6 +42,7 @@ class SVDBaseline(MovieAlgorithm):
         "factors": 32, "epochs": 20, "learning_rate": 0.005, "regularization": 0.02,
         "seed": 42, "patience": 3, "min_delta": 0.0001, "learning_rate_decay": 1.0,
         "bias_epochs": 0, "bias_regularization": 10.0,
+        "device": "auto", "batch_size": 8192,
     }
 
     def fit(self, ratings, movies=None):
@@ -57,6 +58,8 @@ class SVDBaseline(MovieAlgorithm):
         factors = positive_integer("factors", options["factors"])
         epochs = positive_integer("epochs", options["epochs"])
         patience = positive_integer("patience", options["patience"])
+        positive_integer("batch_size", options["batch_size"])
+        self.device_ = self._resolve_device(options["device"])
         learning_rate = finite_number("learning_rate", options["learning_rate"], strict=True)
         regularization = finite_number("regularization", options["regularization"])
         min_delta = finite_number("min_delta", options["min_delta"])
@@ -75,6 +78,8 @@ class SVDBaseline(MovieAlgorithm):
             users, items, values, self.index_.mean_, len(self.index_.user_ids_),
             len(self.index_.movie_ids_), epochs=options["bias_epochs"], regularization=bias_reg)
         self._initialize_extra(ratings, users, items, values, rng, movies)
+        if self.device_.type == "cuda":
+            self._initialize_gpu_tables()
         self.learning_curve_, self.best_iterations_ = [], epochs
         best, stale, checkpoint = float("inf"), 0, None
         for epoch in range(epochs):
@@ -94,22 +99,216 @@ class SVDBaseline(MovieAlgorithm):
                 else:
                     stale += 1
             self.learning_curve_.append(row)
-            self.emit_progress(f"SVD epoch {epoch + 1}/{epochs}")
+            self.emit_progress(f"SVD epoch {epoch + 1}/{epochs} ({self.device_})")
             if validation is not None and stale >= patience:
                 break
         if checkpoint is not None:
             for array, saved in zip(self._state_arrays(), checkpoint):
                 array[...] = saved
+            if self.device_.type == "cuda":
+                self._sync_gpu_tables_from_arrays()
             self._refresh_prediction_state()
         for array in self._state_arrays():
             if not np.isfinite(array).all():
                 raise ValueError("SVD factors contain nonfinite values; reduce learning_rate.")
+        if self.device_.type == "cuda":
+            # Keep fitted models portable; prediction uses the NumPy state arrays.
+            self._gpu_tables_ = None
+            self._gpu_aux_ = None
         return self
+
+    @staticmethod
+    def _resolve_device(requested):
+        import torch
+
+        if requested not in {"auto", "cpu", "cuda"}:
+            raise ValueError("device must be auto, cpu, or cuda.")
+        if requested == "auto":
+            requested = "cuda" if torch.cuda.is_available() else "cpu"
+        if requested == "cuda" and not torch.cuda.is_available():
+            raise ValueError("CUDA was requested but is not available.")
+        return torch.device(requested)
+
+    def _gpu_state_names(self):
+        return ("user_factors_", "item_factors_", "user_bias_", "item_bias_")
+
+    def _initialize_gpu_tables(self):
+        import torch
+        from torch import nn
+
+        self._gpu_tables_ = {}
+        for name, array in zip(self._gpu_state_names(), self._state_arrays()):
+            if not len(array):
+                self._gpu_tables_[name] = None
+                continue
+            weights = torch.as_tensor(array, dtype=torch.float32, device=self.device_)
+            weights = weights.reshape(len(array), -1)
+            table = nn.Embedding(len(array), weights.shape[1], sparse=True,
+                                 device=self.device_)
+            with torch.no_grad():
+                table.weight.copy_(weights)
+            self._gpu_tables_[name] = table
+
+        self._gpu_aux_ = {}
+        if hasattr(self, "history_"):
+            self._gpu_aux_["history_ptr"] = torch.as_tensor(
+                self.history_.indptr, dtype=torch.long, device=self.device_)
+            self._gpu_aux_["history_items"] = torch.as_tensor(
+                self.history_.indices, dtype=torch.long, device=self.device_)
+        if hasattr(self, "training_genre_ptr_"):
+            self._gpu_aux_["genre_ptr"] = torch.as_tensor(
+                self.training_genre_ptr_, dtype=torch.long, device=self.device_)
+            self._gpu_aux_["genre_indices"] = torch.as_tensor(
+                self.training_genre_indices_, dtype=torch.long, device=self.device_)
+
+    def _sync_gpu_tables_to_arrays(self):
+        for name, array in zip(self._gpu_state_names(), self._state_arrays()):
+            table = self._gpu_tables_[name]
+            if table is not None:
+                array[...] = table.weight.detach().cpu().numpy().reshape(array.shape)
+
+    def _sync_gpu_tables_from_arrays(self):
+        import torch
+
+        with torch.no_grad():
+            for name, array in zip(self._gpu_state_names(), self._state_arrays()):
+                table = self._gpu_tables_[name]
+                if table is not None:
+                    table.weight.copy_(torch.as_tensor(array, dtype=torch.float32,
+                                                       device=self.device_).reshape_as(
+                                                           table.weight))
+
+    def _gpu_ragged_mean(self, table, entity_ids, ptr, indices, *, total,
+                         sqrt_norm=False):
+        """Gather variable length histories/metadata and average their embeddings."""
+        import torch
+
+        lengths = ptr[entity_ids + 1] - ptr[entity_ids]
+        offsets = torch.cumsum(lengths, dim=0) - lengths
+        width = self.user_factors_.shape[1]
+        if total == 0 or table is None:
+            empty = torch.empty((0, width), dtype=torch.float32, device=self.device_)
+            zeros = torch.zeros((len(entity_ids), width), dtype=torch.float32,
+                                device=self.device_)
+            owners = torch.empty(0, dtype=torch.long, device=self.device_)
+            return zeros, empty, owners
+
+        starts = ptr[entity_ids]
+        bases = torch.repeat_interleave(starts - offsets, lengths, output_size=total)
+        positions = bases + torch.arange(total, dtype=torch.long, device=self.device_)
+        owners = torch.repeat_interleave(
+            torch.arange(len(entity_ids), dtype=torch.long, device=self.device_), lengths,
+            output_size=total)
+        rows = table(indices[positions])
+        sums = torch.zeros((len(entity_ids), width), dtype=rows.dtype,
+                           device=self.device_).index_add(0, owners, rows)
+        denominator = lengths.clamp_min(1).to(rows.dtype)
+        if sqrt_norm:
+            denominator = denominator.sqrt()
+        return sums / denominator[:, None], rows, owners
+
+    def _run_gpu_epoch(self, users, items, values, rng, learning_rate, regularization):
+        """Vectorized mini-batch SGD on CUDA; CPU uses the exact Numba online kernel."""
+        import torch
+
+        tables = [table.weight for table in self._gpu_tables_.values() if table is not None]
+        optimizer = torch.optim.SGD(tables, lr=learning_rate)
+        order = rng.permutation(len(values))
+        batch_size = self.options_["batch_size"]
+        squared_error = torch.zeros((), dtype=torch.float64, device=self.device_)
+        mean = float(self.index_.mean_)
+        method = self.options_.get("method")
+        implicit = method in {"svd_plus_plus", "svd_plus_plus_genre"}
+        temporal = method == "time_aware_bias"
+        genre = method == "svd_plus_plus_genre"
+        history_ptr = self._gpu_aux_.get("history_ptr")
+        history_items = self._gpu_aux_.get("history_items")
+
+        for start in range(0, len(order), batch_size):
+            rows = order[start:start + batch_size]
+            u = torch.as_tensor(users[rows], dtype=torch.long, device=self.device_)
+            i = torch.as_tensor(items[rows], dtype=torch.long, device=self.device_)
+            target = torch.as_tensor(values[rows], dtype=torch.float32,
+                                     device=self.device_)
+            p = self._gpu_tables_["user_factors_"](u)
+            q = self._gpu_tables_["item_factors_"](i)
+            bu = self._gpu_tables_["user_bias_"](u).squeeze(-1)
+            bi = self._gpu_tables_["item_bias_"](i).squeeze(-1)
+            reg_loss = 0.5 * regularization * (
+                p.square().sum() + q.square().sum() + bu.square().sum() + bi.square().sum())
+            prediction = mean + bu + bi
+
+            if temporal:
+                bins = torch.as_tensor(self.train_time_indices_[rows], dtype=torch.long,
+                                        device=self.device_)
+                deviations = torch.as_tensor(self.train_deviations_[rows],
+                                             dtype=torch.float32, device=self.device_)
+                slope = self._gpu_tables_["user_time_slope_"](u).squeeze(-1)
+                time_bias = self._gpu_tables_["item_time_bias_"](bins).squeeze(-1)
+                prediction = prediction + (p * q).sum(dim=1) + slope * deviations + time_bias
+                reg_loss = reg_loss + 0.5 * regularization * (
+                    slope.square().sum() + time_bias.square().sum())
+
+            elif implicit:
+                unique_user_ids, user_inverse_ids = np.unique(
+                    users[rows], return_inverse=True)
+                unique_users = torch.as_tensor(unique_user_ids, dtype=torch.long,
+                                               device=self.device_)
+                user_inverse = torch.as_tensor(user_inverse_ids, dtype=torch.long,
+                                               device=self.device_)
+                history_total = int(np.diff(self.history_.indptr)[unique_user_ids].sum())
+                implicit_users, implicit_rows, history_owners = self._gpu_ragged_mean(
+                    self._gpu_tables_["implicit_factors_"], unique_users,
+                    history_ptr, history_items, total=history_total, sqrt_norm=True)
+                user_vector = p + implicit_users[user_inverse]
+                prediction = prediction + (user_vector * q).sum(dim=1)
+                user_counts = torch.bincount(user_inverse, minlength=len(unique_users))
+                if implicit_rows.numel():
+                    history_weights = user_counts[history_owners].to(implicit_rows.dtype)
+                    reg_loss = reg_loss + 0.5 * regularization * (
+                        implicit_rows.square().sum(dim=1) * history_weights).sum()
+
+                if genre:
+                    unique_item_ids, item_inverse_ids = np.unique(
+                        items[rows], return_inverse=True)
+                    unique_items = torch.as_tensor(unique_item_ids, dtype=torch.long,
+                                                   device=self.device_)
+                    item_inverse = torch.as_tensor(item_inverse_ids, dtype=torch.long,
+                                                   device=self.device_)
+                    genre_total = int(
+                        np.diff(self.training_genre_ptr_)[unique_item_ids].sum())
+                    genre_mean, genre_rows, genre_owners = self._gpu_ragged_mean(
+                        self._gpu_tables_["genre_factors_"], unique_items,
+                        self._gpu_aux_["genre_ptr"], self._gpu_aux_["genre_indices"],
+                        total=genre_total)
+                    item_counts = torch.bincount(item_inverse, minlength=len(unique_items))
+                    if genre_rows.numel():
+                        genre_weights = item_counts[genre_owners].to(genre_rows.dtype)
+                        reg_loss = reg_loss + 0.5 * regularization * (
+                            genre_rows.square().sum(dim=1) * genre_weights).sum()
+                    effective_item = q + self.genre_alpha_ * genre_mean[item_inverse]
+                    prediction = mean + bu + bi + (user_vector * effective_item).sum(dim=1)
+
+            else:
+                prediction = prediction + (p * q).sum(dim=1)
+
+            error = prediction - target
+            loss = 0.5 * error.square().sum() + reg_loss
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            optimizer.step()
+            squared_error += error.detach().square().sum().to(torch.float64)
+
+        self._sync_gpu_tables_to_arrays()
+        return float(squared_error.cpu()) / len(values)
 
     def _initialize_extra(self, ratings, users, items, values, rng, movies=None):
         """Hook for additional train-only parameters in improved SVD variants."""
 
     def _run_epoch(self, users, items, values, rng, learning_rate, regularization):
+        if self.device_.type == "cuda":
+            return self._run_gpu_epoch(users, items, values, rng, learning_rate,
+                                       regularization)
         return _sgd_epoch(
             users, items, values, rng.permutation(len(values)), self.user_factors_,
             self.item_factors_, self.user_bias_, self.item_bias_, self.index_.mean_,
