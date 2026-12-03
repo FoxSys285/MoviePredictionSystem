@@ -4,6 +4,7 @@ export type Language = "vi" | "en";
 export type Theme = "dark" | "light";
 
 const translations: Record<string, string> = {
+  "Chấm điểm các phim đã xem để nhận gợi ý sát với sở thích hơn.": "Rate movies you have watched for recommendations closer to your taste.",
   "Độ sâu cây (max_depth)": "Tree depth (max_depth)",
   "CV RMSE theo độ sâu cây": "CV RMSE by tree depth",
   "CV MAE theo độ sâu cây": "CV MAE by tree depth",

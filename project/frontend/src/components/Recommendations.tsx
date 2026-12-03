@@ -68,15 +68,6 @@ export function Recommendations() {
     {data?.model_status === "no_known_history_items" && !pending && <p className="rail-subtitle" role="note">
       {t("Các phim bạn đã chấm chưa có trong dữ liệu mô hình đã học. Danh sách tạm thời dựa trên thể loại hoặc cộng đồng; chưa có điểm dự đoán cá nhân.")}
     </p>}
-    {data && data.history_count === 0 && !pending && <div className="recommendation-onboarding" role="note">
-      <Sparkles size={18} aria-hidden="true" /><div>
-        <strong>{t("Bắt đầu khám phá gu phim của bạn")}</strong>
-        <p>{t("Chưa có đánh giá nên danh sách hiện dựa trên điểm cộng đồng. Đổi thuật toán lúc này vẫn dùng gợi ý ban đầu. Hãy chấm điểm 5 phim đã xem để cung cấp thêm thông tin về sở thích; gợi ý sẽ cập nhật sau mỗi lần chấm.")}</p>
-        <Link to={user ? "/gallery#catalog-start" : `/login?next=${next}`} onClick={() => {
-          if (user && location.pathname === "/gallery") scrollToElement(document.getElementById("catalog-start"));
-        }}>{t(user ? "Chọn phim để đánh giá" : "Đăng nhập để bắt đầu")}<ArrowRight size={14} /></Link>
-      </div>
-    </div>}
     {pending || authLoading || (!data && !error) ? <>
       <div className="rail-heading"><div><SectionTitle>{t("Các phim có thể bạn yêu thích")}</SectionTitle><p className="rail-subtitle">{t("Đang chuẩn bị danh sách cho bạn...")}</p></div></div>
       <RailSkeleton />
@@ -85,5 +76,12 @@ export function Recommendations() {
       movies={data.items.map(movieFromRecord)}
       predictions={Object.fromEntries(data.items.map((movie) => [movie.movieId, movie.predicted_rating]))} />
     : <div className="rail-empty"><SectionTitle>{t("Các phim có thể bạn yêu thích")}</SectionTitle><p>{t("Chưa có phim gợi ý phù hợp. Hãy khám phá danh mục hoặc cập nhật đánh giá của bạn.")}</p></div>}
+    {data && data.history_count === 0 && !pending && !error && <div className="recommendation-onboarding" role="note">
+      <Sparkles size={16} aria-hidden="true" />
+      <p>{t("Chấm điểm các phim đã xem để nhận gợi ý sát với sở thích hơn.")}</p>
+      <Link to={user ? "/gallery#catalog-start" : `/login?next=${next}`} onClick={() => {
+        if (user && location.pathname === "/gallery") scrollToElement(document.getElementById("catalog-start"));
+      }}>{t(user ? "Chọn phim để đánh giá" : "Đăng nhập để bắt đầu")}<ArrowRight size={14} /></Link>
+    </div>}
   </div>;
 }

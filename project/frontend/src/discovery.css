@@ -4,12 +4,11 @@
 .recommendation-controls { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin-bottom: 18px; }
 .recommendation-algorithm { display: grid; gap: 7px; min-width: 220px; max-width: 100%; font-size: 12px; }
 .recommendation-algorithm > span { color: var(--muted); }
-.recommendation-onboarding { display: flex; gap: 12px; padding: 17px 20px; margin-bottom: 20px; border: 1px solid #775b714d; border-radius: 12px; background: #99678712; }
-.recommendation-onboarding > svg { flex-shrink: 0; color: #ca839b; margin-top: 3px; }
-.recommendation-onboarding strong { font-size: 13px; }
-.recommendation-onboarding p { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 6px 0 9px; max-width: 800px; }
-.recommendation-onboarding a { display: inline-flex; align-items: center; gap: 7px; color: var(--red); font-size: 12px; }
-@media (max-width: 540px) { .recommendation-algorithm { width: 100%; } .recommendation-onboarding { padding: 14px; } }
+.recommendation-onboarding { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 8px; }
+.recommendation-onboarding > svg { flex-shrink: 0; color: #ca839b; }
+.recommendation-onboarding p { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 0; }
+.recommendation-onboarding a { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; color: var(--red); font-size: 12px; }
+@media (max-width: 540px) { .recommendation-algorithm { width: 100%; } .recommendation-onboarding p { flex: 1; min-width: 0; } .recommendation-onboarding a { margin-left: 28px; } }
 .recommendation-label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: #f6a7bc; letter-spacing: 1.8px; font-size: 8px; margin-bottom: 14px; }
 .recommendation-label > span { color: #b6afdc; border: 1px solid #49384f; background: #211727; border-radius: 20px; padding: 4px 9px; font-size: 8px; letter-spacing: .25px; }
 .rail-heading { display: flex; justify-content: space-between; align-items: center; gap: 18px; margin-bottom: 5px; min-width: 0; }
