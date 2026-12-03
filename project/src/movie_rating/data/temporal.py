@@ -18,10 +18,9 @@ def _ordered_groups(frame):
     return order, starts, counts
 
 
-def user_temporal_split(frame, train_fraction=0.7, validation_fraction=0.15, minimum_ratings=10):
+def user_temporal_split(frame, minimum_ratings=10):
     """Return splits and exclusion counts. Equal timestamps never cross a boundary."""
-    if not 0 < train_fraction < train_fraction + validation_fraction < 1:
-        raise ValueError("Invalid temporal split fractions.")
+    train_fraction, validation_fraction = 0.70, 0.15
     if not len(frame):
         raise ValueError("Không có rating để chia theo user.")
     order, starts, counts = _ordered_groups(frame)
@@ -53,12 +52,7 @@ def user_temporal_split(frame, train_fraction=0.7, validation_fraction=0.15, min
     return splits, report
 
 
-def split_by_time(
-    ratings: pd.DataFrame,
-    train_fraction: float = 0.70,
-    validation_fraction: float = 0.15,
-    minimum_ratings: int = 3,
-) -> dict[str, pd.DataFrame]:
+def split_by_time(ratings: pd.DataFrame, minimum_ratings: int = 3) -> dict[str, pd.DataFrame]:
     """Split each user's history chronologically, approximately 70/15/15 by default.
 
     Round cumulative boundaries: 10 ratings with distinct timestamps yield 7/2/1.
@@ -71,8 +65,7 @@ def split_by_time(
         raise ValueError("Ratings must contain userId, movieId, and timestamp columns.")
     if ratings.empty:
         raise ValueError("No ratings are available to split.")
-    if not 0 < train_fraction < train_fraction + validation_fraction < 1:
-        raise ValueError("Train and validation fractions must be positive and sum to less than 1.")
+    train_fraction, validation_fraction = 0.70, 0.15
     if not isinstance(minimum_ratings, int) or minimum_ratings < 3:
         raise ValueError("minimum_ratings must be an integer greater than or equal to 3.")
     if ratings[list(required)].isna().any().any():
@@ -82,12 +75,8 @@ def split_by_time(
     if not np.isfinite(ratings["timestamp"].to_numpy()).all():
         raise ValueError("timestamp must contain only finite values.")
 
-    order = np.lexsort((ratings.movieId.to_numpy(), ratings.timestamp.to_numpy(),
-                        ratings.userId.to_numpy()))
-    users = ratings.userId.to_numpy()[order]
+    order, starts, counts = _ordered_groups(ratings)
     times = ratings.timestamp.to_numpy()[order]
-    starts = np.r_[0, np.flatnonzero(users[1:] != users[:-1]) + 1]
-    counts = np.diff(np.r_[starts, len(order)])
 
     # Reserve at least one rating per split before handling equal timestamps.
     train_counts = np.floor(counts * train_fraction + 0.5).astype(int)

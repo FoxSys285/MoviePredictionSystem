@@ -2,11 +2,11 @@
 .codex-artifacts/
 dataset/**
 !dataset/.gitkeep
-dataset_cleaned/**
-!dataset_cleaned/README.md
-!dataset_cleaned/cleaning_report.json
-!dataset_cleaned/validation_report.json
-.dataset_cleaned-*.staging/
+data/**
+!data/README.md
+!data/cleaning_report.json
+!data/validation_report.json
+.data-*.staging/
 **/.venv/
 **/__pycache__/
 **/*.py[cod]

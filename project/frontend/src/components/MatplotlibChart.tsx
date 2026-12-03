@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { apiResourceUrl } from "../lib/api";
 import { usePreferences } from "../lib/preferences";
 
-export type ChartMetricValues = { rmse: number; mae: number };
+export type ChartMetricValues = { rmse: number; mae: number; r2?: number | null };
 export type ChartMetricRow = {
   key: string;
   label: string;
@@ -15,7 +15,7 @@ type ParameterSeries = { id: string; name: string; style_index: number; points: 
 
 export type MatplotlibChartRequest =
   | { kind: "experiment_metrics"; metric: "rmse" | "mae"; rows: ChartMetricRow[] }
-  | { kind: "parameter_curve"; metric: "rmse" | "mae"; parameter: "alpha" | "factors" | "max_depth";
+  | { kind: "parameter_curve"; metric: "rmse" | "mae"; parameter: "alpha" | "factors";
       axis_label: string; series: ParameterSeries[] }
   | { kind: "genre_counts"; genres: { name: string; count: number }[]; count_label: string }
   | { kind: "rating_distribution"; ratings: { rating: number; count: number }[]; count_label: string };

@@ -13,11 +13,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from movie_rating.experiments import ALGORITHM_IDS, SPLIT_STRATEGY, SVD_METHOD_NAMES
 from movie_rating.experiments.portable import _run_id, export_run, run_colab
 
-ALGORITHMS = ("linear", "xgboost", "svd", "ncf")
-PLAN = tuple((variant, algorithm) for variant in ("baseline", "improved")
-             for algorithm in ALGORITHMS)
+BASELINE_PLAN = tuple(("baseline", algorithm, None) for algorithm in ALGORITHM_IDS)
+PLAN = BASELINE_PLAN + tuple(("improved", "svd", method) for method in SVD_METHOD_NAMES)
 TERMINAL = {"completed", "completed_with_errors", "failed", "interrupted"}
 
 
@@ -57,7 +57,7 @@ def validate_scope(scope):
     if (scope.get("sample_size") != "all" or scope.get("mode") != "all_users"
             or scope.get("source_ratings", 0) < 25_000_000
             or scope.get("sampled_ratings") != scope.get("source_ratings")
-            or scope.get("split_strategy") != "per_user_temporal"
+            or scope.get("split_strategy") != SPLIT_STRATEGY
             or not scope.get("sample_sha256") or not scope.get("test_sha256")):
         raise ValueError("Queue requires the full 25M dataset and the per-user split")
     return {key: scope[key] for key in ("sample_sha256", "test_sha256",
@@ -77,7 +77,16 @@ def prepared_run(folder):
     return folder.name
 
 
-def stage_result(folder, variant, algorithm):
+def stage_key(stage):
+    return stage["variant"], stage["algorithm"], stage.get("improvement_method")
+
+
+def pending_stage(variant, algorithm, improvement_method):
+    return {"variant": variant, "algorithm": algorithm, "improvement_method": improvement_method,
+            "status": "pending", "attempts": []}
+
+
+def stage_result(folder, variant, algorithm, improvement_method):
     if read_json(folder / "job.json").get("status") != "completed":
         raise ValueError("Experiment did not complete")
     result = read_json(folder / "result.json")
@@ -85,30 +94,40 @@ def stage_result(folder, variant, algorithm):
         raise ValueError("Result does not match the queued experiment")
     fingerprint = validate_scope(result["scope"])
     scores = result["variants"][variant]
+    options = scores.get("improvement_options", {}).get(algorithm, [])
+    if improvement_method is not None and [option["id"] for option in options] != [improvement_method]:
+        raise ValueError("Result does not match the queued SVD method")
     return fingerprint, {"validation": scores["validation"][algorithm],
                          "test": scores["test"][algorithm],
                          "best_parameters": scores["best_parameters"][algorithm],
-                         "improvement_options": scores.get("improvement_options", {}).get(
-                             algorithm, [])}
+                         "improvement_options": options}
+
+
+def _load_queue(path, batch_id, seed):
+    state = read_json(path)
+    stages = [stage for stage in state["stages"] if stage_key(stage) in PLAN]
+    saved = {stage_key(stage): stage for stage in stages}
+    if (state.get("id") != batch_id or state.get("seed") != seed
+            or state.get("sample_size") != "all"
+            or state.get("split_strategy") != SPLIT_STRATEGY
+            or state.get("refit_85") is not True
+            or len(saved) != len(stages)
+            or tuple(key for key in saved if key[0] == "baseline") != BASELINE_PLAN):
+        raise ValueError("Existing queue has a different configuration")
+    # Older queues can reuse their baselines and prepare one pending stage per SVD method.
+    return {**state, "stages": [saved.get(key) or pending_stage(*key) for key in PLAN]}
 
 
 def validate_resume(artifacts, batch_id, seed=42):
     """Require saved baselines and verified splits before permitting continuation."""
     artifacts = Path(artifacts).resolve()
-    state = read_json(artifacts / "colab-queues" / _run_id(batch_id) / "queue.json")
-    if (state.get("id") != batch_id or state.get("seed") != seed
-            or state.get("sample_size") != "all"
-            or state.get("split_strategy") != "per_user_temporal"
-            or state.get("refit_85") is not True
-            or [(s["variant"], s["algorithm"]) for s in state["stages"]] != list(PLAN)):
-        raise ValueError("Saved queue does not match the full-data continuation")
+    state = _load_queue(artifacts / "colab-queues" / _run_id(batch_id) / "queue.json", batch_id, seed)
     root = artifacts / "experiments"
     for index, stage in enumerate(state["stages"]):
         if index < 3 and stage["status"] != "completed":
             raise ValueError("Continuation requires the first three completed baselines")
         if stage["status"] == "completed":
-            fingerprint, _ = stage_result(root / _run_id(stage["run_id"]),
-                                          stage["variant"], stage["algorithm"])
+            fingerprint, _ = stage_result(root / _run_id(stage["run_id"]), *stage_key(stage))
             if fingerprint != state.get("fingerprint"):
                 raise ValueError("Saved result has a different sample/Test fingerprint")
     prepared = _run_id(state.get("prepared_from"))
@@ -132,19 +151,15 @@ def run_queue(dataset, artifacts, batch_id, seed=42, *, resume_only=False):
     folder.mkdir(parents=True, exist_ok=True)
     state_path = folder / "queue.json"
     if state_path.is_file():
-        state = read_json(state_path)
-        if (state.get("seed") != seed or state.get("sample_size") != "all"
-                or [(s["variant"], s["algorithm"]) for s in state["stages"]] != list(PLAN)):
-            raise ValueError("Existing queue has a different configuration")
+        state = _load_queue(state_path, batch_id, seed)
         if (state.get("hostname") == socket.gethostname()
                 and state.get("status") == "running" and process_alive(state.get("pid"))):
             raise RuntimeError("This queue already has a live controller")
     else:
         state = {"id": batch_id, "created_at": now(), "sample_size": "all", "seed": seed,
-                 "split_strategy": "per_user_temporal", "refit_85": True,
+                 "split_strategy": SPLIT_STRATEGY, "refit_85": True,
                  "auto_shutdown": False, "prepared_from": None, "fingerprint": None,
-                 "stages": [{"variant": v, "algorithm": a, "status": "pending",
-                             "attempts": []} for v, a in PLAN]}
+                 "stages": [pending_stage(*key) for key in PLAN]}
     state.update(status="running", pid=os.getpid(), hostname=socket.gethostname(),
                  updated_at=now())
 
@@ -153,17 +168,19 @@ def run_queue(dataset, artifacts, batch_id, seed=42, *, resume_only=False):
         persist(state_path, state)
         summary = {"id": batch_id, "status": state["status"],
                    "fingerprint": state.get("fingerprint"), "stages": [
-                       {k: s[k] for k in ("variant", "algorithm", "status", "run_id",
+                       {k: s[k] for k in ("variant", "algorithm", "improvement_method",
+                                          "status", "run_id",
                                           "metrics", "bundle", "error") if k in s}
                        for s in state["stages"]]}
         persist(folder / "summary.json", summary)
         # Publish partial metrics after every checkpoint, including the four-baseline block.
-        for name, stages in (("baseline-results", state["stages"][:4]),
-                             ("improved-results", state["stages"][4:])):
-            persist(folder / f"{name}.json", {
+        for variant in ("baseline", "improved"):
+            stages = [stage for stage in state["stages"] if stage["variant"] == variant]
+            persist(folder / f"{variant}-results.json", {
                 "status": "completed" if all(s["status"] == "completed" for s in stages)
                 else "incomplete", "updated_at": state["updated_at"],
-                "stages": [{k: s[k] for k in ("algorithm", "status", "run_id", "metrics",
+                "stages": [{k: s[k] for k in ("algorithm", "improvement_method",
+                                             "status", "run_id", "metrics",
                                              "bundle", "error") if k in s} for s in stages],
             })
         rows = []
@@ -171,12 +188,15 @@ def run_queue(dataset, artifacts, batch_id, seed=42, *, resume_only=False):
             for split, scores in stage.get("metrics", {}).items():
                 if split in {"validation", "test"}:
                     rows.append({"variant": stage["variant"], "algorithm": stage["algorithm"],
+                                 "improvement_method": stage.get("improvement_method"),
                                  "split": split, "run_id": stage["run_id"],
-                                 "rmse": scores.get("rmse"), "mae": scores.get("mae")})
+                                 "rmse": scores.get("rmse"), "mae": scores.get("mae"),
+                                 "r2": scores.get("r2")})
         temporary = folder / ".metrics.csv.tmp"
         with temporary.open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=[
-                "variant", "algorithm", "split", "run_id", "rmse", "mae"])
+                "variant", "algorithm", "improvement_method", "split", "run_id",
+                "rmse", "mae", "r2"])
             writer.writeheader()
             writer.writerows(rows)
         temporary.replace(folder / "metrics.csv")
@@ -184,12 +204,13 @@ def run_queue(dataset, artifacts, batch_id, seed=42, *, resume_only=False):
     save()
     try:
         for index, stage in enumerate(state["stages"]):
-            variant, algorithm = stage["variant"], stage["algorithm"]
+            variant, algorithm, improvement_method = stage_key(stage)
+            model = SVD_METHOD_NAMES[improvement_method] if improvement_method else algorithm
             if stage["status"] == "completed":
-                fingerprint, _ = stage_result(root / stage["run_id"], variant, algorithm)
+                fingerprint, _ = stage_result(root / stage["run_id"], *stage_key(stage))
                 if fingerprint != state["fingerprint"]:
                     raise ValueError("Completed queue result has a different sample/Test")
-                print(f"SKIP completed: {variant} {algorithm}", flush=True)
+                print(f"SKIP completed: {variant} {model}", flush=True)
                 continue
             run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S-") + uuid4().hex[:8]
             state["current_stage"] = index + 1
@@ -197,12 +218,13 @@ def run_queue(dataset, artifacts, batch_id, seed=42, *, resume_only=False):
             stage.pop("error", None)
             stage["attempts"].append({"run_id": run_id, "started_at": now()})
             save()
-            print(f"STAGE {index + 1}/8: {variant} {algorithm}; ALL 25M; {run_id}", flush=True)
+            print(f"STAGE {index + 1}/{len(state['stages'])}: {variant} {model}; "
+                  f"ALL 25M; {run_id}", flush=True)
             try:
                 run_colab(dataset, artifacts, [algorithm], variant=variant, sample_size="all",
-                          seed=seed, split_strategy="per_user_temporal", refit_85=True,
+                          seed=seed, refit_85=True, improvement_method=improvement_method,
                           run_id=run_id, prepared_from=state.get("prepared_from"))
-                fingerprint, metrics = stage_result(root / run_id, variant, algorithm)
+                fingerprint, metrics = stage_result(root / run_id, *stage_key(stage))
                 if state["fingerprint"] and fingerprint != state["fingerprint"]:
                     raise ValueError("The queued runs do not share the same sample/Test")
                 state["fingerprint"] = fingerprint

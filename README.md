@@ -30,7 +30,7 @@ Giao diện/API: <http://127.0.0.1:8000>. Swagger: <http://127.0.0.1:8000/docs>.
 
 ## Dữ liệu và chức năng
 
-Dataset gốc ở `dataset/`, bản sạch ở `dataset_cleaned/`. Dữ liệu tài khoản lưu ở
+Dataset đã làm sạch và dùng cho Train/Validation/Test ở `data/`. Dữ liệu tài khoản lưu ở
 `project/artifacts/application.sqlite3`; cache danh mục và dữ liệu đã chuẩn bị
 được giữ lại. Các mô hình phục vụ dự đoán/gợi ý nằm trong
 `project/src/movie_rating/models/`.

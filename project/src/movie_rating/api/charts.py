@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import io
-import threading
 import textwrap
+import threading
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -59,7 +59,7 @@ class ChartRequest(BaseModel):
     width: int = Field(default=900, ge=280, le=1800)
     metric: Literal["rmse", "mae"] | None = None
     rows: list[MetricRow] = Field(default_factory=list, max_length=40)
-    parameter: Literal["alpha", "factors", "max_depth"] | None = None
+    parameter: Literal["alpha", "factors"] | None = None
     axis_label: str = Field(default="", max_length=80)
     series: list[CurveSeries] = Field(default_factory=list, max_length=24)
     genres: list[GenreCount] = Field(default_factory=list, max_length=20)

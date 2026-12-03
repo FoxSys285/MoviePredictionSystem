@@ -38,6 +38,7 @@ pydantic_core==2.50.1
 Pygments==2.21.0
 pyparsing==3.3.3
 python-dateutil==3.0.0
+python-multipart==0.0.34
 pytz==2026.5
 ruff==0.17.2
 scikit-learn==1.9.1

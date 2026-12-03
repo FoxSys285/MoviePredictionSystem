@@ -219,7 +219,6 @@ class SVDBaseline(MovieAlgorithm):
         mean = float(self.index_.mean_)
         method = self.options_.get("method")
         implicit = method in {"svd_plus_plus", "svd_plus_plus_genre"}
-        temporal = method == "time_aware_bias"
         genre = method == "svd_plus_plus_genre"
         history_ptr = self._gpu_aux_.get("history_ptr")
         history_items = self._gpu_aux_.get("history_items")
@@ -238,18 +237,7 @@ class SVDBaseline(MovieAlgorithm):
                 p.square().sum() + q.square().sum() + bu.square().sum() + bi.square().sum())
             prediction = mean + bu + bi
 
-            if temporal:
-                bins = torch.as_tensor(self.train_time_indices_[rows], dtype=torch.long,
-                                        device=self.device_)
-                deviations = torch.as_tensor(self.train_deviations_[rows],
-                                             dtype=torch.float32, device=self.device_)
-                slope = self._gpu_tables_["user_time_slope_"](u).squeeze(-1)
-                time_bias = self._gpu_tables_["item_time_bias_"](bins).squeeze(-1)
-                prediction = prediction + (p * q).sum(dim=1) + slope * deviations + time_bias
-                reg_loss = reg_loss + 0.5 * regularization * (
-                    slope.square().sum() + time_bias.square().sum())
-
-            elif implicit:
+            if implicit:
                 unique_user_ids, user_inverse_ids = np.unique(
                     users[rows], return_inverse=True)
                 unique_users = torch.as_tensor(unique_user_ids, dtype=torch.long,

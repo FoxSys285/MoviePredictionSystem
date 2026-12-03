@@ -1,7 +1,7 @@
-"""RMSE and MAE in the original rating units; lower values are better."""
+"""Rating errors and coefficient of determination for a prediction set."""
 
 import numpy as np
-from sklearn.metrics import mean_absolute_error, root_mean_squared_error
+from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
 
 
 def _validated_arrays(actual, predicted) -> tuple[np.ndarray, np.ndarray]:
@@ -28,10 +28,12 @@ def mae(actual, predicted) -> float:
     return float(mean_absolute_error(actual, predicted))
 
 
-def evaluate_predictions(actual, predicted) -> dict[str, float]:
+def evaluate_predictions(actual, predicted) -> dict[str, float | None]:
     """Evaluate predictions for the same rating rows, in the same order."""
     actual, predicted = _validated_arrays(actual, predicted)
+    r2 = None if np.all(actual == actual[0]) else float(r2_score(actual, predicted))
     return {
         "rmse": float(root_mean_squared_error(actual, predicted)),
         "mae": float(mean_absolute_error(actual, predicted)),
+        "r2": r2,
     }

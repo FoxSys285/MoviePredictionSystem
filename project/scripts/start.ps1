@@ -195,7 +195,15 @@ try {
             $taskPythonWorks = $LASTEXITCODE -eq 0
         } catch { }
     }
-    if (-not $taskPythonWorks -or -not (Test-Path -LiteralPath $taskCli)) {
+    $taskMultipartWorks = $false
+    if ($taskPythonWorks -and (Test-Path -LiteralPath $taskCli)) {
+        try {
+            & $taskPython -c 'import multipart' *> $null
+            $taskMultipartWorks = $LASTEXITCODE -eq 0
+        } catch { }
+    }
+    if (-not $taskPythonWorks -or -not (Test-Path -LiteralPath $taskCli) -or
+        -not $taskMultipartWorks) {
         & (Join-Path $PSScriptRoot 'setup.ps1')
         if ($LASTEXITCODE -ne 0) { throw 'Python environment setup failed.' }
     }

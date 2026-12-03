@@ -4,12 +4,15 @@ import { useSearchParams } from "react-router-dom";
 import { api, apiResourceUrl } from "../lib/api";
 import { usePreferences } from "../lib/preferences";
 import type { ExperimentChartRow } from "./ExperimentCharts";
-import { rankedImprovementOptions, type ImprovementAlgorithm, type ImprovementOptionResults } from "../lib/experiment-comparison";
+import {
+  currentExperimentJob, EXPERIMENT_SPLIT_LABEL, rankedImprovementOptions, SVD_METHOD_NAMES,
+  type ExperimentMetrics, type ImprovementOptionResults, type SvdMethod,
+} from "../lib/experiment-comparison";
 import { ExperimentMetricsTable } from "./ExperimentMetricsTable";
 import { ImprovementComparison } from "./ImprovementComparison";
 import { ExperimentAlphaCharts } from "./ExperimentAlphaCharts";
 
-type Metrics = { rmse: number; mae: number };
+type Metrics = ExperimentMetrics;
 type CohortMetrics = { count: number; models: Record<string, Metrics> };
 type Scope = {
   mode: "sampled_users" | "all_users";
@@ -19,14 +22,23 @@ type Scope = {
   source_ratings: number;
   sample_size?: "250k" | "all" | null;
   requested_ratings?: number | null;
-  split_report: { ratings: Record<string, number> };
-  split_strategy?: "per_user_temporal" | "global_temporal";
+  split_report?: { ratings?: Record<string, number> };
+  split_strategy?: string;
+  test_evaluation?: {
+    source: "original_split" | "independent_csv";
+    ratings: number;
+    users: number;
+    file_name?: string;
+    file_sha256?: string;
+    sha256?: string;
+  };
 };
 type Job = {
   id: string;
   name?: string;
   variant?: "baseline" | "improved" | "both";
   algorithms?: string[];
+  improvement_method?: SvdMethod;
   sample_size?: "250k" | "all" | null;
   status: "queued" | "running" | "completed" | "failed";
   progress: number;
@@ -36,7 +48,7 @@ type Job = {
   created_at: string;
   scope?: Scope;
   refit_85?: boolean;
-  split_strategy?: SplitStrategy;
+  split_strategy?: string;
 };
 const runStatusLabels: Record<Job["status"], string> = {
   queued: "Đang chờ",
@@ -54,17 +66,16 @@ type VariantResult = {
 };
 type Run = { job: Job; result: { scope: Scope; variants: Record<string, VariantResult> } | null };
 type SampleFilter = "250k" | "25m";
-type SplitStrategy = "per_user_temporal" | "global_temporal";
 type ComparisonHistory = {
   run_count: number;
   options: ImprovementOptionResults;
-  algorithm_baselines?: Partial<Record<ImprovementAlgorithm, {
+  algorithm_baselines?: Partial<Record<"svd", {
     validation: Metrics; test: Metrics; included_ratings?: number | null;
   }>>;
   baselines: Partial<Record<"global_mean" | "bias_baseline", {
     validation: Metrics; test: Metrics; included_ratings?: number | null;
   }>>;
-  comparison_scope?: { split_strategy: SplitStrategy; refit_85: boolean; test_ratings?: number | null; included_ratings?: number | null } | null;
+  comparison_scope?: { refit_85: boolean } | null;
 };
 
 const names: Record<string, string> = {
@@ -79,8 +90,8 @@ const phases: Record<string, string> = {
 
 const comparisonModes = [
   { id: "overview", label: "Kết quả thực nghiệm", icon: List },
-  { id: "options", label: "So sánh từng mô hình cải tiến", icon: SlidersHorizontal },
-  { id: "best", label: "So sánh 4 thuật toán cải tiến tốt nhất", icon: Trophy },
+  { id: "options", label: "So sánh các phương án SVD cải tiến", icon: SlidersHorizontal },
+  { id: "best", label: "Phương án SVD cải tiến tốt nhất", icon: Trophy },
 ] as const;
 
 export function ExperimentResults() {
@@ -94,8 +105,6 @@ export function ExperimentResults() {
     const value = params.get("sample_size");
     return value === "25m" ? "25m" : "250k";
   });
-  const [splitStrategy, setSplitStrategy] = useState<SplitStrategy>(() =>
-    params.get("split_strategy") === "global_temporal" ? "global_temporal" : "per_user_temporal");
   const [historyComparison, setHistoryComparison] = useState<ComparisonHistory | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [error, setError] = useState("");
@@ -107,6 +116,7 @@ export function ExperimentResults() {
   });
   const matchesSampleFilter = (job: Job) => {
     const scope = job.scope;
+    if (!currentExperimentJob(job)) return false;
     const is25m = job.sample_size === "all"
       || scope?.sample_size === "all"
       || scope?.mode === "all_users";
@@ -144,7 +154,8 @@ export function ExperimentResults() {
       try {
         const data = await api<Run>(`/experiments/runs/${selected}`, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        setRun(data);
+        setRun(currentExperimentJob({ ...data.job, scope: data.result?.scope || data.job.scope })
+          ? data : null);
         setJobs((current) => current?.map((job) => job.id === data.job.id ? data.job : job) ?? current);
         setError("");
         if (["running", "queued"].includes(data.job.status)) timer = setTimeout(poll, 3000);
@@ -166,61 +177,44 @@ export function ExperimentResults() {
     setError("");
     setHistoryComparison(null);
     setHistoryLoading(true);
-    api<ComparisonHistory>(`/experiments/comparison?sample_size=${sampleFilter}&split_strategy=${splitStrategy}`, { signal: controller.signal })
+    api<ComparisonHistory>(`/experiments/comparison?sample_size=${sampleFilter}`, { signal: controller.signal })
       .then((data) => { if (!controller.signal.aborted) setHistoryComparison(data); })
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); })
       .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false); });
     return () => controller.abort();
-  }, [mode, sampleFilter, splitStrategy, refresh]);
+  }, [mode, sampleFilter, refresh]);
 
   const scope = run?.result?.scope || run?.job.scope;
-  const variants = Object.entries(run?.result?.variants || {});
-  const rows: ExperimentChartRow[] = [];
-  if (variants.length) {
-    const reference = variants[0][1];
-    rows.push({ key: "global_mean", label: "Global Mean", validation: reference.validation.global_mean,
-      test: reference.test.global_mean });
-    if (reference.validation.bias_baseline && reference.test.bias_baseline) {
-      rows.push({ key: "bias_baseline", label: "Bias baseline",
-        validation: reference.validation.bias_baseline, test: reference.test.bias_baseline });
-    }
-    for (const [variant, result] of variants) {
-      for (const algorithm of ["linear", "xgboost", "svd", "ncf"]) {
-        if (!result.validation[algorithm] || !result.test[algorithm]) continue;
-        if (variant === "improved") {
-          const algorithmId = algorithm as ImprovementAlgorithm;
-          const recordedOptions = result.improvement_options?.[algorithmId] || [];
-          const options = rankedImprovementOptions(result.improvement_options || {}, algorithmId);
-          if (options.length) {
-            for (const option of options) {
-              rows.push({ key: `improved-${algorithm}-${option.id}`,
-                label: `${option.name}${algorithmId === "svd" && option.alpha != null
-                  ? ` · alpha=${option.alpha}` : ""}`,
-                validation: option.validation, test: option.test });
-            }
-            continue;
-          }
-          if (algorithmId === "svd"
-            && recordedOptions.some((option) => option.id === "separate_regularization")) continue;
-        }
-        const name = variant === "improved" && algorithm === "linear"
-          ? "Linear Regression (Ridge)" : names[algorithm];
-        rows.push({ key: `${variant}-${algorithm}`,
-          label: name,
-          validation: result.validation[algorithm], test: result.test[algorithm] });
-      }
+  const baselineResult = run?.result?.variants.baseline;
+  const improvedResult = run?.result?.variants.improved;
+  const svdOptions = rankedImprovementOptions(improvedResult?.improvement_options?.svd);
+  const reference = baselineResult || improvedResult;
+  const rows: ExperimentChartRow[] = ["global_mean", "bias_baseline"].flatMap((key) => {
+    const validation = reference?.validation[key];
+    const test = reference?.test[key];
+    return validation && test ? [{ key, label: names[key], validation, test }] : [];
+  });
+  for (const algorithm of ["linear", "xgboost", "svd", "ncf"]) {
+    const validation = baselineResult?.validation[algorithm];
+    const test = baselineResult?.test[algorithm];
+    if (validation && test) {
+      rows.push({ key: `baseline-${algorithm}`, label: names[algorithm], validation, test });
     }
   }
+  for (const option of svdOptions) {
+    rows.push({
+      key: `improved-svd-${option.id}`,
+      label: option.alpha == null ? option.name : `${option.name} · alpha=${option.alpha}`,
+      validation: option.validation, test: option.test,
+    });
+  }
   const stage = run?.job.stage.split(":") || [];
-  const linearOptions = run?.result?.variants.improved?.improvement_options?.linear;
-  const xgboostOptions = run?.result?.variants.improved?.improvement_options?.xgboost;
-  const svdOptions = rankedImprovementOptions(
-    run?.result?.variants.improved?.improvement_options || {}, "svd",
-  );
-  const ncfOptions = run?.result?.variants.improved?.improvement_options?.ncf;
+  const stageModel = stage[1] === "svd" && run?.job.improvement_method
+    && (run.job.current_variant || run.job.variant) === "improved"
+    ? SVD_METHOD_NAMES[run.job.improvement_method] : names[stage[1]];
   const genreSvdOption = svdOptions.find((option) => option.id === "svd_plus_plus_genre");
-  const genreMovieHistory = run?.result?.variants.improved?.cohort_metrics?.test?.groups?.movie_history;
-  const overviewLabelTitle = variants[0]?.[0] === "baseline" ? "Mô hình (Cơ sở)" : "Mô hình (Cải tiến)";
+  const genreMovieHistory = improvedResult?.cohort_metrics?.test?.groups?.movie_history;
+  const overviewLabelTitle = baselineResult ? "Mô hình (Cơ sở)" : "Mô hình (Cải tiến)";
   const comparisonBaselines: ExperimentChartRow[] = ["global_mean", "bias_baseline"].flatMap((key) => {
     const metrics = historyComparison?.baselines[key as "global_mean" | "bias_baseline"];
     const label = metrics?.included_ratings
@@ -273,20 +267,9 @@ export function ExperimentResults() {
             </option>)}
           </select>
         </label> : null}
-      {mode !== "overview" && <label>{t("Cách chia dữ liệu")}
-        <select value={splitStrategy} onChange={(event) => {
-          const value = event.target.value as SplitStrategy;
-          setSplitStrategy(value);
-          setParams((previous) => {
-            const next = new URLSearchParams(previous);
-            next.set("split_strategy", value);
-            return next;
-          });
-        }}>
-          <option value="per_user_temporal">{t("Theo từng user · 70/15/15")}</option>
-          <option value="global_temporal">{t("Mốc thời gian chung · 3 cửa sổ Validation")}</option>
-        </select>
-      </label>}
+      {mode !== "overview" && <dl className="experiment-fixed-field">
+        <dt>{t("Cách chia dữ liệu")}</dt><dd>{t(EXPERIMENT_SPLIT_LABEL)}</dd>
+      </dl>}
       <button className="button button-outline" onClick={() => setRefresh((value) => value + 1)}>
         {t("Tải lại kết quả")}
       </button>
@@ -300,7 +283,7 @@ export function ExperimentResults() {
     {mode === "overview" && run && <>
       <p className="experiment-results-status" role="status" aria-live="polite">
         {t(run.job.status === "completed" ? "Đã hoàn tất" : run.job.status === "failed" ? "Thực nghiệm gặp lỗi" : "Đang chạy thực nghiệm")}
-        {run.job.status === "running" && ` · ${t(phases[stage[0]] || stage[0])}${stage[1] ? ` · ${names[stage[1]]}` : ""} · ${run.job.progress}%`}
+        {run.job.status === "running" && ` · ${t(phases[stage[0]] || stage[0])}${stageModel ? ` · ${stageModel}` : ""} · ${run.job.progress}%`}
       </p>
       {["running", "queued"].includes(run.job.status) && <progress value={run.job.progress} max={100} aria-label={t("Tiến độ thực nghiệm")} />}
       {run.job.status === "failed" && <p role="alert" className="experiment-results-error">{run.job.message}</p>}
@@ -308,41 +291,45 @@ export function ExperimentResults() {
         <p><strong>{t(scope.mode === "sampled_users" ? "Kết quả trên mẫu người dùng" : "Toàn bộ dữ liệu")}</strong></p>
         <p>{number(scope.included_users)} {t("Người dùng")} · {number(scope.included_ratings)} {t("Lượt đánh giá")}</p>
         <p>{t("Nguồn dữ liệu")}: {number(scope.source_users)} {t("Người dùng")} · {number(scope.source_ratings)} {t("Lượt đánh giá")}</p>
-        <p>{t((scope.split_strategy || run.job.split_strategy) === "global_temporal"
-          ? "Mốc thời gian chung: Validation được chọn theo RMSE trung bình của 3 cửa sổ."
-          : "Chia theo thời gian trong từng user.")} · {t(run.job.refit_85
+        <p>{t("Chia theo thời gian trong từng user.")} · {t(run.job.refit_85
             ? "Đã refit trên Train + Validation 85%." : "Fit cuối dùng Train 70%.")}</p>
+        {scope.test_evaluation && <p className="experiment-test-evaluation-source">
+          <strong>{t("Bộ dữ liệu dùng để chấm Test")}: </strong>
+          {scope.test_evaluation.source === "independent_csv"
+            ? `${t("Test độc lập")} · ${scope.test_evaluation.file_name || "CSV"}`
+            : t("Test 15% của bộ dữ liệu gốc")}
+          {` · ${number(scope.test_evaluation.ratings)} ${t("lượt đánh giá")}`}
+        </p>}
+        {scope.test_evaluation?.source === "independent_csv" && scope.test_evaluation.file_sha256
+          && <p><strong>SHA-256: </strong><code>{scope.test_evaluation.file_sha256}</code></p>}
         <dl className="experiment-split-summary">
-          {Object.entries(scope.split_report.ratings).map(([split, count]) => <div key={split}>
-            <dt>{split === "train" ? "Train" : split === "validation" ? "Validation" : "Test"}</dt>
+          {Object.entries(scope.split_report?.ratings || {}).map(([split, count]) => <div key={split}>
+            <dt>{split === "train" ? "Train" : split === "validation" ? "Validation"
+              : scope.test_evaluation?.source === "independent_csv"
+                ? t("Test gốc (không dùng để chấm)") : "Test"}</dt>
             <dd>{number(count)}</dd>
           </div>)}
         </dl>
       </section>}
+      {improvedResult && svdOptions.length === 0 && <p role="status">
+        {t("Lượt này chưa có kết quả SVD++ hoặc SVD++ + Genre Embeddings.")}
+      </p>}
       {mode === "overview" && rows.length > 0 && <>
         <ExperimentMetricsTable rows={rows} labelTitle={overviewLabelTitle} showBaselineComparisons />
-        {linearOptions && linearOptions.length > 0
-          && <ExperimentAlphaCharts options={linearOptions} />}
-        {xgboostOptions && xgboostOptions.length > 0 && (xgboostOptions.some((option) => option.depth_curve?.length)
-          ? <ExperimentAlphaCharts key="xgboost" options={xgboostOptions} parameter="max_depth" />
-          : <p role="status">{t("Lượt này chưa lưu điểm CV theo độ sâu cây. Chạy lại XGBoost để hiển thị biểu đồ đường.")}</p>)}
         {svdOptions.length > 0 && <>
           {svdOptions.some((option) => option.factor_curve?.length)
             ? <ExperimentAlphaCharts key="svd-factors" options={svdOptions} parameter="factors" />
             : <p role="status">{t("Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại SVD để hiển thị biểu đồ đường.")}</p>}
           {svdOptions.some((option) => option.validation_alpha_curve?.length)
             && <ExperimentAlphaCharts key="svd-alpha" options={svdOptions.filter((option) =>
-              option.validation_alpha_curve?.length)} parameter="alpha" source="validation" />}
+              option.validation_alpha_curve?.length)} parameter="alpha" />}
         </>}
-        {ncfOptions && ncfOptions.length > 0 && (ncfOptions.some((option) => option.factor_curve?.length)
-          ? <ExperimentAlphaCharts key="ncf" options={ncfOptions} parameter="factors" />
-          : <p role="status">{t("Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại NCF để hiển thị biểu đồ đường.")}</p>)}
         {genreSvdOption && genreMovieHistory && <section className="experiment-cohort-results">
           <h3>{t("SVD++ + Genre Embeddings · sai số Test theo lịch sử đánh giá phim")}</h3>
           <div className="experiment-result-table-wrap" tabIndex={0}>
             <table className="experiment-result-table">
               <thead><tr><th>{t("Lịch sử phim trong Train")}</th><th>{t("Số lượt Test")}</th>
-                <th>RMSE</th><th>MAE</th></tr></thead>
+                <th>RMSE</th><th>MAE</th><th>R²</th></tr></thead>
               <tbody>{(["unseen", "few", "many"] as const).map((group) => {
                 const cohort = genreMovieHistory[group];
                 const metrics = cohort?.models[`option:svd:${genreSvdOption.id}`];
@@ -351,16 +338,23 @@ export function ExperimentResults() {
                   : group === "few" ? "Ít lượt đánh giá" : "Nhiều lượt đánh giá";
                 return <tr key={group}><th scope="row">{t(label)}</th>
                   <td>{number(cohort.count)}</td><td>{metrics ? score(metrics.rmse) : "—"}</td>
-                  <td>{metrics ? score(metrics.mae) : "—"}</td></tr>;
+                  <td>{metrics ? score(metrics.mae) : "—"}</td>
+                  <td>{metrics?.r2 == null ? "—" : score(metrics.r2)}</td></tr>;
               })}</tbody>
             </table>
           </div>
         </section>}
         <a className="button button-outline" href={apiResourceUrl(`/experiments/runs/${selected}/result`)}>{t("Tải kết quả JSON")}</a>
         <details className="experiment-result-parameters"><summary>{t("Siêu tham số đã chọn")}</summary>
-          {variants.map(([variant, result]) => <section key={variant}>
-            <h3>{t(variant === "baseline" ? "Mô hình cơ sở" : "Mô hình cải tiến")}</h3>
-            <pre>{JSON.stringify({ parameters: result.best_parameters, best_iterations: result.best_iterations }, null, 2)}</pre>
+          {baselineResult && <section>
+            <h3>{t("Mô hình cơ sở")}</h3>
+            <pre>{JSON.stringify({
+              parameters: baselineResult.best_parameters, best_iterations: baselineResult.best_iterations,
+            }, null, 2)}</pre>
+          </section>}
+          {svdOptions.map((option) => <section key={option.id}>
+            <h3>{option.name}</h3>
+            <pre>{JSON.stringify({ parameters: option.parameters, best_iterations: option.best_iterations }, null, 2)}</pre>
           </section>)}
         </details>
       </>}
@@ -372,11 +366,9 @@ export function ExperimentResults() {
           : "Các mô hình chỉ fit trên Train 70%.")}
     </p>}
     {mode !== "overview" && !error && <ImprovementComparison mode={mode}
-      options={historyComparison?.options}
+      options={historyComparison?.options.svd}
       baselines={comparisonBaselines}
       historyRunCount={historyComparison?.run_count || 0}
-      showBaselineComparisons
-      showBaselineSummary
       showSourceSize={sampleFilter === "25m"}
       loading={historyLoading} />}
   </div>;

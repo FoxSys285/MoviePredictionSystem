@@ -1,12 +1,9 @@
 # Paths are relative to project/, regardless of the current working directory.
 [data]
-directory = "../dataset_cleaned"
+directory = "../data"
 # Use the complete MovieLens 25M dataset by default.
 user_sample_fraction = 1.0
 chunksize = 500000
-train_fraction = 0.7
-validation_fraction = 0.15
-split_strategy = "per_user_temporal"
 minimum_user_ratings = 10
 
 [training]

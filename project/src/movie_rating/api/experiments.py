@@ -4,22 +4,25 @@ import json
 import re
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from movie_rating.api.accounts import check_origin
+from movie_rating.experiments import SPLIT_STRATEGY, SVD_METHOD_NAMES
 from movie_rating.experiments.jobs import ExperimentJobs, read_events
 
 
 class StartExperiment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     variant: Literal["baseline", "improved"]
     algorithms: list[Literal["linear", "xgboost", "svd", "ncf"]] = Field(min_length=1, max_length=4)
     max_users: int = Field(1000, ge=10, le=5000)
     sample_size: Literal["250k", "all"] | None = None
     seed: int = Field(42, ge=0, le=2**32 - 1)
     refit_85: bool = False
-    split_strategy: Literal["per_user_temporal", "global_temporal"] = "per_user_temporal"
+    improvement_method: Literal["svd_plus_plus", "svd_plus_plus_genre"] | None = None
 
     @field_validator("algorithms")
     @classmethod
@@ -28,13 +31,12 @@ class StartExperiment(BaseModel):
             raise ValueError("Mỗi thuật toán chỉ được chọn một lần.")
         return values
 
-    @model_validator(mode="after")
-    def validate_svd_split(self):
-        if (self.variant == "improved" and "svd" in self.algorithms
-                and self.split_strategy != "per_user_temporal"):
-            raise ValueError(
-                "Improved SVD uses the per_user_temporal 70/15/15 split strategy.")
-        return self
+    @field_validator("algorithms")
+    @classmethod
+    def improved_supports_svd_only(cls, values, info):
+        if info.data.get("variant") == "improved" and set(values) != {"svd"}:
+            raise ValueError("Chỉ hỗ trợ cải tiến SVD++ và SVD++ + Genre Embeddings.")
+        return values
 
 
 def experiment_router(settings):
@@ -55,75 +57,40 @@ def experiment_router(settings):
         return jobs.list_jobs()
 
     @router.get("/comparison")
-    def comparison_history(
-        sample_size: Literal["250k", "25m", "all"] = Query("250k"),
-        split_strategy: Literal["per_user_temporal", "global_temporal"] = Query(
-            "per_user_temporal"),
-    ):
-        options = {name: [] for name in ("linear", "xgboost", "svd", "ncf")}
-        baselines = None
+    def comparison_history(sample_size: Literal["250k", "25m", "all"] = Query("250k")):
+        options = []
+        baselines = {}
+        algorithm_baselines_by_group = {}
         comparison_scope = None
         selected_group = None
-        included_runs = set()
-        all_jobs = jobs.list_jobs(limit=None)
-        algorithm_baselines_by_group = {}
+        run_count = 0
 
-        for job in all_jobs:
-            if job.get("status") != "completed":
-                continue
-            folder = root / job["id"]
-            result_path = folder / "result.json"
-            if not result_path.is_file():
-                continue
-            try:
-                result = json.loads(result_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                continue
-            scope = result.get("scope") or job.get("scope") or {}
-            requested_size = job.get("sample_size") or scope.get("sample_size")
-            is_250k = requested_size == "250k" or scope.get("requested_ratings") == 250_000
-            is_25m = requested_size == "all" or (
-                requested_size is None
-                and scope.get("mode") == "all_users"
-                and scope.get("included_ratings") is not None
-                and scope.get("source_ratings") is not None
-                and scope.get("included_ratings") == scope.get("source_ratings")
+        def group_for(variant, scope, job):
+            protocol = variant.get("protocol") or {}
+            strategy = (scope.get("split_strategy") or job.get("split_strategy")
+                        or protocol.get("split_strategy", SPLIT_STRATEGY))
+            if strategy != SPLIT_STRATEGY:
+                return None
+            return (
+                scope.get("sample_sha256") or job["id"],
+                scope.get("test_sha256") or job["id"],
+                bool(job.get("refit_85", protocol.get("refit_train_validation", False))),
             )
-            if sample_size == "250k" and not is_250k:
-                continue
-            if sample_size == "25m" and not is_25m:
-                continue
-            baseline = (result.get("variants") or {}).get("baseline") or {}
-            if not baseline:
-                continue
-            baseline_protocol = baseline.get("protocol") or {}
-            actual_strategy = scope.get("split_strategy") or baseline_protocol.get(
-                "split_strategy", "per_user_temporal")
-            if actual_strategy != split_strategy:
-                continue
-            refit_85 = bool(job.get("refit_85", baseline_protocol.get(
-                "refit_train_validation", False)))
-            sample_fingerprint = scope.get("sample_sha256") or job["id"]
-            test_fingerprint = scope.get("test_sha256") or job["id"]
-            group = (actual_strategy, sample_fingerprint, test_fingerprint, refit_85)
-            validation = baseline.get("validation") or {}
-            test = baseline.get("test") or {}
-            models = algorithm_baselines_by_group.setdefault(group, {})
-            for algorithm in options:
-                if validation.get(algorithm) and test.get(algorithm):
-                    models[algorithm] = {
-                        "validation": validation[algorithm],
-                        "test": test[algorithm],
-                        "included_ratings": scope.get("included_ratings"),
-                    }
 
-        for job in all_jobs:
+        def saved_scores(variant, model, scope):
+            validation = (variant.get("validation") or {}).get(model)
+            test = (variant.get("test") or {}).get(model)
+            if validation and test:
+                return {
+                    "validation": validation, "test": test,
+                    "included_ratings": scope.get("included_ratings"),
+                }
+            return None
+
+        for job in jobs.list_jobs(limit=None):
             if job.get("status") != "completed":
                 continue
-            folder = root / job["id"]
-            result_path = folder / "result.json"
-            if not result_path.is_file():
-                continue
+            result_path = root / job["id"] / "result.json"
             try:
                 result = json.loads(result_path.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -136,105 +103,64 @@ def experiment_router(settings):
                 requested_size is None
                 and scope.get("mode") == "all_users"
                 and scope.get("included_ratings") is not None
-                and scope.get("source_ratings") is not None
                 and scope.get("included_ratings") == scope.get("source_ratings")
             )
-            if sample_size == "250k" and not is_250k:
-                continue
-            if sample_size == "25m" and not is_25m:
+            run_sample_size = "250k" if is_250k else "25m" if is_25m else "legacy"
+            if sample_size != "all" and sample_size != run_sample_size:
                 continue
 
-            improved = (result.get("variants") or {}).get("improved") or {}
-            if not improved:
+            variants = result.get("variants") or {}
+            baseline = variants.get("baseline") or {}
+            baseline_scores = saved_scores(baseline, "svd", scope)
+            if baseline_scores and (group := group_for(baseline, scope, job)) is not None:
+                algorithm_baselines_by_group[group] = {"svd": baseline_scores}
+
+            improved = variants.get("improved") or {}
+            group = group_for(improved, scope, job)
+            if group is None or (selected_group is not None and group != selected_group):
                 continue
-            actual_strategy = scope.get("split_strategy") or (improved.get("protocol") or {}).get(
-                "split_strategy", "per_user_temporal")
-            if actual_strategy != split_strategy:
+            method_options = (improved.get("improvement_options") or {}).get("svd") or []
+            supported_options = [
+                option for option in method_options
+                if isinstance(option, dict)
+                and isinstance(option.get("id"), str)
+                and option["id"] in SVD_METHOD_NAMES
+                and option.get("validation") and option.get("test")
+            ]
+            if not supported_options:
                 continue
-            has_options = any(
-                isinstance(option, dict) and option.get("validation") and option.get("test")
-                for algorithm in options
-                for option in (improved.get("improvement_options") or {}).get(algorithm, [])
-            ) or any(
-                (improved.get("validation") or {}).get(algorithm)
-                and (improved.get("test") or {}).get(algorithm)
-                for algorithm in ("xgboost", "ncf")
-            )
-            if not has_options:
-                continue
-            refit_85 = bool(job.get("refit_85", (improved.get("protocol") or {}).get(
-                "refit_train_validation", False)))
-            sample_fingerprint = scope.get("sample_sha256") or job["id"]
-            test_fingerprint = scope.get("test_sha256") or job["id"]
-            group = (actual_strategy, sample_fingerprint, test_fingerprint, refit_85)
+
             if selected_group is None:
                 selected_group = group
                 comparison_scope = {
-                    "split_strategy": actual_strategy,
-                    "refit_85": refit_85,
+                    "split_strategy": SPLIT_STRATEGY, "refit_85": group[2],
                     "test_sha256": scope.get("test_sha256"),
                     "test_ratings": scope.get("test_ratings"),
                     "included_ratings": scope.get("included_ratings"),
                 }
-            if group != selected_group:
-                continue
-            if baselines is None:
-                validation = improved.get("validation") or {}
-                test = improved.get("test") or {}
-                baselines = {
-                    name: {"validation": validation.get(name), "test": test.get(name),
-                           "included_ratings": scope.get("included_ratings")}
-                    for name in ("global_mean", "bias_baseline")
-                    if validation.get(name) and test.get(name)
+                for model in ("global_mean", "bias_baseline"):
+                    if scores := saved_scores(improved, model, scope):
+                        baselines[model] = scores
+
+            run_count += 1
+            for option in supported_options:
+                item = {
+                    "id": f"{job['id']}:{option['id']}",
+                    "name": SVD_METHOD_NAMES[option["id"]],
+                    "validation": option["validation"], "test": option["test"],
+                    "run_id": job["id"], "run_name": job.get("name", job["id"]),
+                    "run_sample_size": run_sample_size,
+                    "included_ratings": scope.get("included_ratings"),
+                    "split_strategy": SPLIT_STRATEGY,
                 }
+                for key in ("alpha", "factor_curve", "validation_alpha_curve",
+                            "validation_selection", "alpha_selection", "search_seconds",
+                            "validation_seconds", "refit_seconds"):
+                    if key in option:
+                        item[key] = option[key]
+                options.append(item)
 
-            run_has_options = False
-            for algorithm in options:
-                method_options = (improved.get("improvement_options") or {}).get(algorithm, [])
-                for option in method_options:
-                    if (not isinstance(option, dict) or not option.get("validation")
-                            or not option.get("test")):
-                        continue
-                    item = {
-                        "id": f"{job['id']}:{option.get('id', algorithm)}",
-                        "name": option.get("name", algorithm),
-                        "validation": option["validation"],
-                        "test": option["test"],
-                        "run_id": job["id"],
-                        "run_name": job.get("name", job["id"]),
-                        "run_sample_size": "250k" if is_250k else "25m" if is_25m else "legacy",
-                        "included_ratings": scope.get("included_ratings"),
-                        "split_strategy": actual_strategy,
-                    }
-                    for key in ("alpha", "curve", "factor_curve", "depth_curve",
-                                "validation_alpha_curve", "validation_selection",
-                                "alpha_selection", "search_seconds", "validation_seconds",
-                                "refit_seconds"):
-                        if key in option:
-                            item[key] = option[key]
-                    options[algorithm].append(item)
-                    run_has_options = True
-                if not method_options and algorithm in {"xgboost", "ncf"}:
-                    validation = (improved.get("validation") or {}).get(algorithm)
-                    test = (improved.get("test") or {}).get(algorithm)
-                    if validation and test:
-                        options[algorithm].append({
-                            "id": f"{job['id']}:{algorithm}",
-                            "name": algorithm.upper() if algorithm == "ncf" else "XGBoost",
-                            "validation": validation,
-                            "test": test,
-                            "run_id": job["id"],
-                            "run_name": job.get("name", job["id"]),
-                            "run_sample_size": "250k" if is_250k else "25m" if is_25m else "legacy",
-                            "included_ratings": scope.get("included_ratings"),
-                            "split_strategy": actual_strategy,
-                        })
-                        run_has_options = True
-            if run_has_options:
-                included_runs.add(job["id"])
-
-        return {"run_count": len(included_runs), "options": options,
-                "baselines": baselines or {},
+        return {"run_count": run_count, "options": {"svd": options}, "baselines": baselines,
                 "algorithm_baselines": algorithm_baselines_by_group.get(selected_group, {}),
                 "comparison_scope": comparison_scope}
 
@@ -243,12 +169,45 @@ def experiment_router(settings):
         check_origin(request)
         try:
             return jobs.start(**body.model_dump())
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
         except FileNotFoundError as error:
             raise HTTPException(503, str(error)) from error
         except RuntimeError as error:
             raise HTTPException(409, str(error)) from error
         except OSError as error:
             raise HTTPException(503, "Không khởi động được tiến trình thực nghiệm.") from error
+
+    @router.post("/runs/independent-test", status_code=202)
+    def start_run_with_independent_test(
+        request: Request,
+        algorithms: list[Literal["linear", "xgboost", "svd", "ncf"]] = Form(...),
+        max_users: int = Form(1000, ge=10, le=5000),
+        sample_size: Literal["250k", "all"] | None = Form(None),
+        seed: int = Form(42, ge=0, le=2**32 - 1),
+        refit_85: bool = Form(False),
+        test_file: UploadFile = File(...),
+    ):
+        check_origin(request)
+        if not algorithms or len(algorithms) > 4 or len(algorithms) != len(set(algorithms)):
+            raise HTTPException(422, "Chọn từ một đến bốn thuật toán, không chọn trùng.")
+        filename = test_file.filename or ""
+        if not filename.lower().endswith(".csv"):
+            raise HTTPException(422, "Tải lên file CSV cho Test độc lập.")
+        try:
+            return jobs.start(
+                variant="baseline", algorithms=algorithms, max_users=max_users,
+                sample_size=sample_size, seed=seed, refit_85=refit_85,
+                external_test_file=test_file.file, external_test_filename=filename,
+            )
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        except FileNotFoundError as error:
+            raise HTTPException(503, str(error)) from error
+        except RuntimeError as error:
+            raise HTTPException(409, str(error)) from error
+        except OSError as error:
+            raise HTTPException(503, "Không thể lưu CSV Test độc lập.") from error
 
     @router.get("/runs/{run_id}")
     def get_run(run_id: str):

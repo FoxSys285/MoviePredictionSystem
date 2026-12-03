@@ -266,7 +266,7 @@ def clean_dataset(source: Path, destination: Path, chunksize: int = 500_000) -> 
     )
     readme = f"""# Dataset MovieLens đã làm sạch
 
-Nguồn: `dataset/`. Giữ nguyên bốn schema CSV và mã định danh, không lấy mẫu.
+Nguồn: `{source.name}/`. Giữ nguyên bốn schema CSV và mã định danh, không lấy mẫu.
 Dữ liệu gốc đã được kiểm tra SHA-256 trước và sau khi chạy, không thay đổi.
 
 | Tệp | Dòng gốc | Dòng sạch | Thiếu/sai bắt buộc | Phim không tồn tại | Trùng |
@@ -294,13 +294,13 @@ Chi tiết số lượng, quy tắc và SHA-256: `cleaning_report.json`.
 Tạo lại từ thư mục project (đích mới phải chưa tồn tại):
 
 ```powershell
-.\\.venv\\Scripts\\python.exe -X utf8 scripts/clean_dataset.py --output ../dataset_cleaned_new
+.\\.venv\\Scripts\\python.exe -X utf8 scripts/clean_dataset.py --source ../{destination.name} --output ../{destination.name}_recleaned
 ```
 
 Để dùng dữ liệu sạch cho một lần chạy ứng dụng/học máy:
 
 ```powershell
-$env:MOVIE_DATASET_DIR = '../dataset_cleaned'
+$env:MOVIE_DATASET_DIR = '../{destination.name}'
 ```
 
 Website mặc định vẫn dùng cấu hình hiện có. Nếu huấn luyện lại, dùng một thư mục

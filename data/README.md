@@ -1,13 +1,14 @@
 # Dataset MovieLens đã làm sạch
 
-Nguồn: `dataset/`. Giữ nguyên bốn schema CSV và mã định danh, không lấy mẫu.
+Nguồn: bản MovieLens 25M đã được làm sạch trước đó. Giữ nguyên bốn schema CSV
+và mã định danh, không lấy mẫu.
 Dữ liệu gốc đã được kiểm tra SHA-256 trước và sau khi chạy, không thay đổi.
 
 | Tệp | Dòng gốc | Dòng sạch | Thiếu/sai bắt buộc | Phim không tồn tại | Trùng |
 |---|---:|---:|---:|---:|---:|
 | movies.csv | 62,423 | 62,423 | 0 | 0 | 0 |
 | ratings.csv | 25,000,095 | 25,000,095 | 0 | 0 | 0 |
-| tags.csv | 1,093,360 | 1,093,332 | 26 | 0 | 2 |
+| tags.csv | 1,093,332 | 1,093,332 | 0 | 0 | 0 |
 | links.csv | 62,423 | 62,423 | 0 | 0 | 0 |
 
 Chuẩn hóa Unicode NFC và khoảng trắng; giữ nguyên cách viết tên phim. Thể loại
@@ -28,22 +29,16 @@ phỏng đoán; mã ngoại hỏng được xóa nội dung. `links.csv` trùng 
 dòng có nhiều mã ngoại hợp lệ hơn, sau đó dòng xuất hiện trước.
 
 Chi tiết số lượng, quy tắc và SHA-256: `cleaning_report.json`.
-Kết quả kiểm tra độc lập trên toàn bộ CSV đã lưu: `validation_report.json`.
-Đã xác nhận không còn cặp user/phim trùng, nhãn trùng của cùng user/phim hoặc
-tham chiếu đến phim không tồn tại. Toàn bộ 25.000.095 đánh giá được giữ lại;
-đã loại 26 nhãn rỗng/placeholder và 2 nhãn trùng sau chuẩn hóa. Có 107 mã TMDB
-còn thiếu được giữ trống; không tự suy đoán mã thay thế.
-
 Tạo lại từ thư mục project (đích mới phải chưa tồn tại):
 
 ```powershell
-.\.venv\Scripts\python.exe -X utf8 scripts/clean_dataset.py --output ../dataset_cleaned_new
+    .\.venv\Scripts\python.exe -X utf8 scripts/clean_dataset.py --source ../data --output ../data_recleaned
 ```
 
 Để dùng dữ liệu sạch cho một lần chạy ứng dụng/học máy:
 
 ```powershell
-$env:MOVIE_DATASET_DIR = '../dataset_cleaned'
+$env:MOVIE_DATASET_DIR = '../data'
 ```
 
 Website mặc định vẫn dùng cấu hình hiện có. Nếu huấn luyện lại, dùng một thư mục

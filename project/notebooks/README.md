@@ -2,34 +2,32 @@
 
 ## Hàng đợi toàn bộ 25M và tiến độ trực tiếp
 
-### Chạy tiếp 5 lượt còn lại của đợt 01/12/2026
+### Chạy tiếp đợt 01/12/2026
 
-Notebook [colab_resume_5_remaining.ipynb](colab_resume_5_remaining.ipynb) giữ nguyên
+Notebook [colab_resume_remaining.ipynb](colab_resume_remaining.ipynb) giữ nguyên
 3 kết quả Linear Regression, XGBoost, SVD cơ sở đã hoàn tất. Nó đối chiếu run ID,
 fingerprint mẫu/Test, cấu hình và các bộ chia Parquet trước khi cho phép chạy.
 Nếu thiếu kết quả cũ, notebook dừng thay vì tạo đợt mới hoặc chạy lại 3 thuật toán.
 
 Chạy các phần 1–3 để kết nối Drive, xác minh mã nguồn/kết quả và chuẩn bị môi
-trường. Chỉ cell **4. BẮT ĐẦU 5 LƯỢT CÒN LẠI** khởi động huấn luyện, bằng cờ
+trường. Cell **4. BẮT ĐẦU CÁC LƯỢT CÒN LẠI** khởi động huấn luyện bằng cờ
 `--resume-only` và cùng `BATCH_ID=ml25m-701515-20261201-01`. Không dùng Run all
-nếu chỉ muốn chuẩn bị. NCF cơ sở bị ngắt phải chạy lại từ đầu lượt NCF; mọi lượt
-đã hoàn tất, bao gồm các lượt mới chạy xong ở lần tiếp tục sau, đều được bỏ qua.
+nếu chỉ muốn chuẩn bị. Hàng đợi tiếp tục với các lượt chưa hoàn tất. NCF cơ sở,
+SVD++ và SVD++ + Genre Embeddings có lượt chạy riêng.
 
 Mục 6 xuất một ZIP gọn gồm bảng kết quả, log và các gói `runs/<run-id>.zip` không
 kèm dữ liệu 25M, cho cả kết quả cũ và mới. Các gói con có manifest/checksum và
 nhập được bằng `movie_rating.experiments.portable import` như hướng dẫn bên dưới.
 Chỉ nhập các lượt hoàn tất; không coi trạng thái `running` còn lại sau khi Colab
 ngắt là kết quả đã hoàn thành. Kết quả vẫn lưu trong đúng thư mục Drive cũ.
-M?c 5 c?p nh?t b?ng tr?c ti?p trong output notebook m?i 10 gi?y v? kh?ng ghi
-`progress.html` l?n Drive. N?u g?p `PermissionError` khi ghi `progress.html`,
-ch?y l?i ? theo d?i ?? d?ng c?ch render tr?c ti?p n?y; kh?ng ch?y l?i th?c nghi?m.
-Ph?n tr?m c? th? gi? nguy?n trong l?c c?c epoch v?n t?ng, v? n? t?nh theo s?
-l??t fit ?? ho?n t?t, kh?ng t?ng sau m?i epoch.
+Mục 5 cập nhật bảng trực tiếp trong notebook mỗi 10 giây. Phần trăm tiến độ
+tính theo số lượt fit và giai đoạn nên có thể giữ nguyên qua nhiều epoch.
 
 Notebook [colab_full25m_queue.ipynb](colab_full25m_queue.ipynb) chạy tuần tự theo thứ tự:
-Linear, XGBoost, SVD, NCF cơ sở; sau đó Linear, XGBoost, SVD, NCF cải tiến.
-Các bản cải tiến chạy đầy đủ phương án và lưới tham số hiện có. Seed 42,
-chia theo user, CV 5 fold, refit 85%, `sample_size=all`; không dùng mẫu 250k.
+Linear Regression, XGBoost, SVD và NCF cơ sở, sau đó đến SVD++ và
+SVD++ + Genre Embeddings. Mỗi phương án cải tiến có một lượt chạy và run ID riêng.
+Hàng đợi dùng seed 42, chia 70/15/15 theo từng user,
+CV 5 fold, refit 85% và `sample_size=all`.
 
 Mỗi thuật toán có tiến trình và run ID riêng để giữ kết quả đã hoàn tất và giải
 phóng RAM giữa các lượt. Các lượt sau dùng `--prepared-from` để tái sử dụng đúng
@@ -52,13 +50,13 @@ MyDrive/Colab Notebooks/KetQuaThucNghiem/
         ├── queue.json           # Trạng thái và lịch sử từng lượt
         ├── summary.json         # Kết quả những lượt đã hoàn tất
         ├── baseline-results.json # Tổng hợp 4 thuật toán cơ sở
-        ├── improved-results.json # Tổng hợp từng thuật toán cải tiến
-        ├── metrics.csv          # RMSE/MAE của Validation và Test
+        ├── improved-results.json # Tổng hợp SVD cải tiến
+        ├── metrics.csv          # RMSE/MAE/R² của Validation và Test
         ├── progress.html        # Bản tiến độ gần nhất
         ├── setup.json           # Trạng thái cài đặt và chuẩn bị dữ liệu
         ├── setup.log
         ├── dataset-preparation.log
-        ├── controller.log       # Log chung của 8 lượt
+        ├── controller.log       # Log chung của 6 lượt
         └── exports/             # ZIP kết quả và log sau từng thuật toán
 ```
 
@@ -107,12 +105,12 @@ Trên Google Drive, chuẩn bị:
 ```text
 MyDrive/MoviePredictionSystem/
 ├── colab-source.zip
-└── dataset_cleaned/
+└── data/
     ├── ratings.csv
     └── movies.csv
 ```
 
-Chép hai CSV từ đúng `dataset_cleaned/` trên máy. Dataset không nằm trong Git,
+Chép hai CSV từ đúng `data/` trên máy. Dataset không nằm trong Git,
 nên clone repo trên Colab sẽ không có các CSV này. Không cần tải tags/links để
 chạy bộ thực nghiệm này.
 
@@ -122,8 +120,10 @@ chạy bộ thực nghiệm này.
    mở file `colab_experiments.ipynb` trong thư mục này.
 2. Chọn GPU trong **Runtime → Change runtime type** nếu chạy NCF.
 3. Chạy cell cấu hình, đăng nhập và cấp quyền mount Drive trong trình duyệt.
-4. Mặc định chạy XGBoost và NCF, cả baseline/improved, mẫu 250k, seed 42,
-   chia per-user và refit 85%. Có thể sửa `ALGORITHMS`, `VARIANT`, `SAMPLE_SIZE`.
+4. Mặc định chạy XGBoost, SVD và NCF cơ sở cùng một lượt SVD++. Notebook dùng
+   mẫu 250k, seed 42, chia theo từng user và refit 85%. Đặt
+   `IMPROVEMENT_METHOD = 'svd_plus_plus_genre'` để chạy biến thể embedding thể loại.
+   Để chạy riêng phương án cải tiến, đặt `VARIANT = 'improved'` và `ALGORITHMS = ['svd']`.
 5. Chạy lần lượt các cell còn lại. Sau mỗi thuật toán, notebook tự xuất một ZIP
    vào `MyDrive/MoviePredictionSystem/exports/`. Cell tải xuống cho chọn từng ZIP.
 
@@ -153,7 +153,8 @@ Tải từng ZIP, mở PowerShell ở gốc repo và thay đường dẫn bằng
 Importer kiểm tra danh sách file, SHA-256, ID và trạng thái; sau đó đặt lượt chạy
 vào `project/artifacts/experiments/<run-id>/`. Nếu ID đã có thì dừng và không ghi đè.
 Mở `run_project.bat`, tải lại **Thực nghiệm → So sánh và đánh giá kết quả thực nghiệm**.
-Chọn đúng mẫu và cách chia; backend chỉ ghép so sánh khi fingerprint và refit khớp.
+Chọn đúng cỡ mẫu. So sánh lịch sử dùng các lượt chia theo từng user có cùng
+fingerprint mẫu, fingerprint Test và chế độ refit.
 Không cần sửa `latest.json` để giao diện tìm thấy lượt được nhập.
 
 Các file được giữ: `job.json`, `result.json`, `baseline.json`/`improved.json`,

@@ -16,24 +16,15 @@ from movie_rating.memory import feature_buffer
 class LinearRegressionBaseline(MovieAlgorithm):
     """Fit smoothed history features; IDs are never numeric regressors."""
 
-    rich_features = False
     defaults = {"fit_intercept": True, "smoothing": 10.0, "n_jobs": 4, "seed": 42}
-
-    def _estimator(self, options):
-        return LinearRegression(fit_intercept=options["fit_intercept"], copy_X=False,
-                                n_jobs=options["n_jobs"])
-
-    def _rich_features(self, options):
-        return self.rich_features
 
     def fit(self, ratings, movies=None):
         self.options_ = self.configuration(self.defaults)
         positive_integer("n_jobs", self.options_["n_jobs"])
-        self.features_ = TabularFeatures(
-            rich=self._rich_features(self.options_),
-            smoothing=self.options_["smoothing"]).fit(ratings, movies)
+        self.features_ = TabularFeatures(smoothing=self.options_["smoothing"]).fit(ratings)
         self.scaler_ = StandardScaler(copy=False)
-        self.estimator_ = self._estimator(self.options_)
+        self.estimator_ = LinearRegression(fit_intercept=self.options_["fit_intercept"], copy_X=False,
+                                           n_jobs=self.options_["n_jobs"])
         with feature_buffer(len(ratings), len(self.features_.feature_names_),
                             self.features_.iter_batches(ratings, training=True)) as values:
             with limit_blas_threads(self.options_["n_jobs"]):

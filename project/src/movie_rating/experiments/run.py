@@ -13,14 +13,19 @@ from uuid import uuid4
 import numpy as np
 import pandas as pd
 
+from movie_rating.experiments import (
+    ALGORITHM_IDS,
+    SPLIT_STRATEGY,
+    SVD_METHOD_NAMES,
+    resolve_improvement_method,
+)
 from movie_rating.experiments.data import (
     CV_FOLDS,
     RATING_DTYPES,
-    SPLIT_STRATEGIES,
+    load_independent_test,
     split_data,
 )
 from movie_rating.experiments.jobs import (
-    ALGORITHM_IDS,
     append_event,
     experiment_run_name,
     valid_run_id,
@@ -29,8 +34,7 @@ from movie_rating.experiments.jobs import (
 from movie_rating.settings import load_settings
 
 
-def prepare_sample(directory, max_users, seed, report, sample_size=None,
-                   split_strategy="per_user_temporal"):
+def prepare_sample(directory, max_users, seed, report, sample_size=None):
     """Sample complete user histories by rating budget or legacy user limit."""
     source = directory / "ratings.csv"
     user_counts, original_ratings = {}, 0
@@ -69,12 +73,12 @@ def prepare_sample(directory, max_users, seed, report, sample_size=None,
         report("data", f"Loading complete user histories: chunk {index + 1}")
     ratings = pd.concat(frames, ignore_index=True)
     movies = pd.read_csv(directory / "movies.csv", dtype={"movieId": "int32"})
-    splits = split_data(ratings, strategy=split_strategy)
+    splits = split_data(ratings)
     provenance = {
         "mode": "sampled_users" if len(selected) < len(universe) else "all_users",
         "seed": seed, "requested_users": max_users if sample_size is None and max_users else None,
         "sample_size": sample_size,
-        "split_strategy": split_strategy,
+        "split_strategy": SPLIT_STRATEGY,
         "requested_ratings": 250_000 if sample_size == "250k" else None,
         "selected_users": len(selected), "source_users": len(universe),
         "source_ratings": original_ratings, "sampled_ratings": len(ratings),
@@ -97,21 +101,29 @@ def main():
     parser.add_argument("--sample-size", choices=["250k", "all"],
                         help="Rating sample preset; all uses the complete dataset")
     parser.add_argument("--variant", choices=["baseline", "improved", "both"], default="both")
+    parser.add_argument("--improvement-method", choices=SVD_METHOD_NAMES,
+                        help="One method for improved or both (default: svd_plus_plus)")
     parser.add_argument("--refit-85", action="store_true")
-    parser.add_argument("--split-strategy", choices=SPLIT_STRATEGIES,
-                        default="per_user_temporal")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--run-id")
     parser.add_argument("--prepared-from", help="Reuse the exact saved splits of an earlier run")
     parser.add_argument("--queued", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--algorithms", nargs="+", choices=ALGORITHM_IDS,
-                        default=list(ALGORITHM_IDS))
+    parser.add_argument("--algorithms", nargs="+", choices=ALGORITHM_IDS)
     args = parser.parse_args()
     if args.max_users < 0 or args.seed < 0:
         parser.error("max-users and seed must be nonnegative")
-    if len(args.algorithms) != len(set(args.algorithms)):
+    requested = args.algorithms or (["svd"] if args.variant == "improved" else ALGORITHM_IDS)
+    if len(requested) != len(set(requested)):
         parser.error("algorithms must be unique")
-    algorithms = [name for name in ALGORITHM_IDS if name in args.algorithms]
+    algorithms = [name for name in ALGORITHM_IDS if name in requested]
+    if args.variant == "improved" and algorithms != ["svd"]:
+        parser.error("Improved experiments support SVD only.")
+    if args.variant == "both" and "svd" not in algorithms:
+        parser.error("Combined experiments need SVD for the improved variant.")
+    try:
+        improvement_method = resolve_improvement_method(args.variant, args.improvement_method)
+    except ValueError as error:
+        parser.error(str(error))
     settings = load_settings()
     root = settings.artifacts_dir / "experiments"
     run_id = args.run_id or datetime.now(UTC).strftime("%Y%m%dT%H%M%S-") + uuid4().hex[:8]
@@ -120,25 +132,40 @@ def main():
     folder = root / run_id
     if args.queued:
         job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
+        queued_method = resolve_improvement_method(job["variant"], job.get("improvement_method"))
         if (job["status"] != "queued" or job["variant"] != args.variant
                 or job["algorithms"] != algorithms
                 or job.get("sample_size") != args.sample_size
                 or job.get("refit_85", False) != args.refit_85
-                or job.get("split_strategy", "per_user_temporal") != args.split_strategy):
+                or queued_method != improvement_method
+                or job.get("split_strategy", SPLIT_STRATEGY) != SPLIT_STRATEGY):
             parser.error("Queued job does not match this request")
     else:
         folder.mkdir(parents=True, exist_ok=False)
         job = {"id": run_id, "created_at": datetime.now(UTC).isoformat(),
                "name": experiment_run_name(
-                   args.variant, algorithms, args.sample_size, args.split_strategy)
+                   args.variant, algorithms, args.sample_size, improvement_method)
                or run_id}
+    test_data_source = job.get("test_data_source", "original_split")
+    if test_data_source not in {"original_split", "independent_csv"}:
+        parser.error("Unknown Test data source")
+    upload_path = folder / "independent-test-upload.csv"
+    if test_data_source == "independent_csv" and (
+            args.variant != "baseline" or not upload_path.is_file()):
+        parser.error("Independent CSV Test requires a baseline run and an uploaded CSV")
     job.update(status="running", stage="data", progress=0, variant=args.variant,
                max_users=args.max_users if args.sample_size is None else None,
                sample_size=args.sample_size, seed=args.seed, algorithms=algorithms,
-               refit_85=args.refit_85, split_strategy=args.split_strategy,
+               refit_85=args.refit_85, split_strategy=SPLIT_STRATEGY,
+               test_data_source=test_data_source,
                started_at=datetime.now(UTC).isoformat(),
                pid=os.getpid(), message="Preparing dataset")
+    if improvement_method is not None:
+        job["improvement_method"] = improvement_method
     variants = ["baseline", "improved"] if args.variant == "both" else [args.variant]
+    algorithms_by_variant = {
+        variant: ["svd"] if variant == "improved" else algorithms for variant in variants
+    }
     variant_index = 0
     last_write = 0.0
     fits_completed = {}
@@ -149,7 +176,8 @@ def main():
         fraction = 0.0
         if ":" in stage:
             phase, algorithm = stage.split(":", 1)
-            offset = algorithms.index(algorithm)
+            running_algorithms = algorithms_by_variant[variants[variant_index]]
+            offset = running_algorithms.index(algorithm)
             key = (variant_index, algorithm)
             if phase == "search" and message == f"{algorithm}: fit completed":
                 fits_completed[key] = fits_completed.get(key, 0) + 1
@@ -159,7 +187,7 @@ def main():
             }
             search_fraction = 0.75 * fits_completed.get(key, 0) / total_fits.get(key, 1)
             fraction = (offset + {"search": search_fraction, "validation": search_fraction + 0.05,
-                                  "finished": 1.0, "refit": 0.95}[phase]) / len(algorithms)
+                                  "finished": 1.0, "refit": 0.95}[phase]) / len(running_algorithms)
         elif stage == "test":
             fraction = 0.98
         progress = (10 + 88 * (variant_index + fraction) / len(variants)
@@ -176,6 +204,15 @@ def main():
 
     try:
         write_json(folder / "job.json", job)
+        data = folder / "data"
+        data.mkdir(exist_ok=True)
+        independent_test = None
+        independent_test_metadata = None
+        if test_data_source == "independent_csv":
+            report("data", "Loading the independent CSV Test set")
+            independent_test = load_independent_test(upload_path)
+            independent_test.to_parquet(data / "independent_test.parquet", index=False)
+            upload_path.unlink(missing_ok=True)
         report("data", "Preparing shared Train/Validation/Test data")
         if args.prepared_from:
             if not valid_run_id(args.prepared_from):
@@ -185,8 +222,8 @@ def main():
                       for name in ("train", "validation", "test")}
             movies = pd.read_parquet(previous / "data/movies.parquet")
             provenance = json.loads((previous / "provenance.json").read_text(encoding="utf-8"))
-            saved_strategy = provenance.get("split_strategy", "per_user_temporal")
-            if saved_strategy != args.split_strategy:
+            saved_strategy = provenance.get("split_strategy", SPLIT_STRATEGY)
+            if saved_strategy != SPLIT_STRATEGY:
                 raise ValueError("Prepared data uses a different temporal split strategy.")
             split_report = provenance.get("split_report") or {}
             split_report.setdefault("strategy", saved_strategy)
@@ -197,22 +234,40 @@ def main():
         else:
             splits, movies, provenance = prepare_sample(
                 settings.dataset_dir, args.max_users, args.seed, report,
-                sample_size=args.sample_size, split_strategy=args.split_strategy)
+                sample_size=args.sample_size)
         provenance["split_report"] = splits["train"].attrs["split_report"]
-        provenance["split_strategy"] = args.split_strategy
-        provenance["test_ratings"] = int(len(splits["test"]))
-        test_rows = splits["test"][list(RATING_DTYPES)].sort_values(
+        provenance["split_strategy"] = SPLIT_STRATEGY
+        original_test_rows = splits["test"][list(RATING_DTYPES)].sort_values(
             ["userId", "movieId"], kind="stable")
-        provenance["test_sha256"] = hashlib.sha256(
-            pd.util.hash_pandas_object(test_rows, index=False).values.tobytes()
+        original_test_sha256 = hashlib.sha256(
+            pd.util.hash_pandas_object(original_test_rows, index=False).values.tobytes()
         ).hexdigest()
+        if independent_test is not None:
+            provenance["test_ratings"] = int(len(independent_test))
+            provenance["test_sha256"] = job["external_test_sha256"]
+            provenance["test_evaluation"] = {
+                "source": "independent_csv",
+                "ratings": int(len(independent_test)),
+                "users": int(independent_test.userId.nunique()),
+                "file_name": job["external_test_filename"],
+                "file_sha256": job["external_test_sha256"],
+                "file_bytes": job["external_test_bytes"],
+            }
+        else:
+            provenance["test_ratings"] = int(len(splits["test"]))
+            provenance["test_sha256"] = original_test_sha256
+            provenance["test_evaluation"] = {
+                "source": "original_split",
+                "ratings": int(len(splits["test"])),
+                "users": int(splits["test"].userId.nunique()),
+                "sha256": original_test_sha256,
+            }
+        provenance["original_split_test_sha256"] = original_test_sha256
         included_users = pd.Index(splits["train"].userId.unique())
         for name in ("validation", "test"):
             included_users = included_users.union(splits[name].userId.unique())
         provenance["included_users"] = int(len(included_users))
         provenance["included_ratings"] = sum(len(frame) for frame in splits.values())
-        data = folder / "data"
-        data.mkdir()
         for name, frame in splits.items():
             frame.to_parquet(data / f"{name}.parquet", index=False)
         movies.to_parquet(data / "movies.parquet", index=False)
@@ -223,40 +278,46 @@ def main():
 
         from movie_rating.experiments.algorithms import ALGORITHM_REGISTRY
         from movie_rating.experiments.config import (
-            IMPROVEMENT_METHODS,
             default_parameter_grids,
-            improvement_method_grids,
+            svd_search_grid,
         )
         from movie_rating.experiments.runner import run_experiment
 
-        grids = {variant: {name: grid for name, grid in default_parameter_grids(variant).items()
-                           if name in algorithms} for variant in variants}
+        grids = {}
+        for variant in variants:
+            method = improvement_method if variant == "improved" else None
+            available_grids = default_parameter_grids(variant, improvement_method=method)
+            grids[variant] = {name: available_grids[name] for name in algorithms_by_variant[variant]}
         for index, variant in enumerate(variants):
             for parameters in grids[variant].values():
                 parameters["seed"] = [args.seed]
             for algorithm, grid in grids[variant].items():
-                method_grids = ([entry[2] for entry in improvement_method_grids(algorithm, grid)]
-                                if variant == "improved" and algorithm in IMPROVEMENT_METHODS
-                                else [grid])
+                search_grid = svd_search_grid(grid)[1] if variant == "improved" else grid
                 extra_refit = (
                     0 if ALGORITHM_REGISTRY[variant][algorithm].supports_early_stopping else 1
                 )
-                total_fits[index, algorithm] = sum(
-                    len(ParameterGrid(method_grid)) * CV_FOLDS + extra_refit
-                    for method_grid in method_grids)
+                total_fits[index, algorithm] = (
+                    len(ParameterGrid(search_grid)) * CV_FOLDS + extra_refit
+                )
         # Freeze both variants' grids before either variant accesses Test.
-        write_json(folder / "configuration.json", {
+        configuration = {
             "grids": grids, "refit_85": args.refit_85,
-            "split_strategy": args.split_strategy,
-        })
+            "split_strategy": SPLIT_STRATEGY,
+            "test_data_source": test_data_source,
+        }
+        if independent_test is not None:
+            configuration["external_test_sha256"] = job["external_test_sha256"]
+        if improvement_method is not None:
+            configuration["improvement_method"] = improvement_method
+        write_json(folder / "configuration.json", configuration)
         results = {}
         for variant_index, variant in enumerate(variants):
             job["current_variant"] = variant
             results[variant] = run_experiment(
                 splits, movies, grids[variant], variant=variant,
                 refit_train_validation=args.refit_85, n_jobs=1, report=report,
-                algorithms=algorithms,
-                split_strategy=args.split_strategy,
+                algorithms=algorithms_by_variant[variant],
+                independent_test=(independent_test if variant == "baseline" else None),
             )
             write_json(folder / f"{variant}.json", results[variant])
         completed = datetime.now(UTC).isoformat()
@@ -270,6 +331,7 @@ def main():
         write_json(folder / "job.json", job)
         print(f"RESULT: {folder / 'result.json'}", flush=True)
     except Exception as error:
+        upload_path.unlink(missing_ok=True)
         job.update(status="failed", stage="failed", message=str(error),
                    updated_at=datetime.now(UTC).isoformat(),
                    completed_at=datetime.now(UTC).isoformat())

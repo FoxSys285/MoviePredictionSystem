@@ -13,7 +13,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 
 from movie_rating.experiments.algorithms.svd import SVD_IMPROVEMENT_METHODS, SVDImproved
 from movie_rating.experiments.algorithms.svd.kernels import implicit_epoch
-from movie_rating.experiments.config import default_parameter_grids, improvement_method_grids
+from movie_rating.experiments.config import default_parameter_grids, svd_search_grid
 from movie_rating.experiments.data import split_data
 from movie_rating.experiments.runner import _parameter_curve, run_experiment
 
@@ -76,9 +76,8 @@ class SVDModelTests(unittest.TestCase):
                 assert_array_equal(actual, other.predict(queries))
                 self.assertTrue(np.all((actual >= 0.5) & (actual <= 5)))
                 self.assertAlmostEqual(actual[3], model.index_.mean_)
-                if method != "time_aware_bias":
-                    expected = model.index_.mean_ + float(model.item_bias_[0])
-                    self.assertAlmostEqual(actual[1], np.clip(expected, 0.5, 5))
+                expected = model.index_.mean_ + float(model.item_bias_[0])
+                self.assertAlmostEqual(actual[1], np.clip(expected, 0.5, 5))
                 self.assertEqual(model.predict(queries.iloc[:0]).shape, (0,))
                 assert_array_equal(model.index_.movie_ids_, np.arange(1, 15))
 
@@ -102,28 +101,6 @@ class SVDModelTests(unittest.TestCase):
         self.assertEqual(model.history_.nnz, len(self.train))
         assert_allclose(model.history_norm_, 1 / np.sqrt(14))
 
-    def test_time_future_uses_each_items_last_learned_bin(self):
-        train = pd.DataFrame({"userId": [1, 1, 2, 2], "movieId": [1, 2, 1, 2],
-                              "rating": [2., 4., 3., 5.],
-                              "timestamp": [0, 864000, 86400, 1728000]})
-        model = SVDImproved(factors=2, epochs=1, time_bins=4).fit(train)
-        model.user_factors_[:] = model.item_factors_[:] = 0
-        model.user_bias_[:] = model.item_bias_[:] = 0
-        model.user_time_slope_[:] = 0
-        model.item_time_bias_[:] = np.arange(len(model.item_time_bias_)) * 0.1
-        queries = pd.DataFrame({"userId": [999, 999], "movieId": [1, 2],
-                                "timestamp": [10**12, 10**12]})
-        last = [np.flatnonzero(model.item_time_keys_ // 4 == i)[-1] for i in (0, 1)]
-        assert_allclose(model.predict(queries), model.index_.mean_ + model.item_time_bias_[last])
-        self.assertEqual(model.time_end_, train.timestamp.max())
-
-    def test_user_drift_is_frozen_after_last_training_timestamp(self):
-        model = SVDImproved(factors=2, epochs=2).fit(self.train)
-        queries = pd.DataFrame({"userId": [1, 1], "movieId": [999, 999],
-                                "timestamp": [self.train.query("userId == 1").timestamp.max(),
-                                              10**12]})
-        assert_allclose(*model.predict(queries))
-
     def test_early_stopping_restores_every_parameter_and_implicit_cache(self):
         for method, _ in SVD_IMPROVEMENT_METHODS:
             with self.subTest(method=method):
@@ -138,17 +115,11 @@ class SVDModelTests(unittest.TestCase):
                     assert_array_equal(actual, expected)
                 assert_array_equal(model.predict(self.val), reference.predict(self.val))
 
-    def test_invalid_time_parameters_and_timestamps_are_rejected(self):
-        for options in ({"method": "missing"}, {"time_bins": 0}, {"time_bins": True},
-                        {"time_beta": 1.1}, {"time_beta": float("nan")},
-                        {"method": "separate_regularization", "reg_implicit": -1}):
+    def test_removed_time_aware_method_is_rejected(self):
+        for options in ({"method": "missing"}, {"method": "time_aware_bias"},
+                        {"method": "separate_regularization"}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 SVDImproved(epochs=1, **options).fit(self.train)
-        model = SVDImproved(epochs=1).fit(self.train)
-        with self.assertRaisesRegex(ValueError, "timestamp"):
-            model.predict(self.val.drop(columns="timestamp"))
-        with self.assertRaisesRegex(ValueError, "timestamp"):
-            model.predict(self.val.assign(timestamp=np.nan))
 
 
 class SVDProtocolTests(unittest.TestCase):
@@ -167,20 +138,22 @@ class SVDProtocolTests(unittest.TestCase):
             {"factors": 32.0, "rmse": 0.6, "mae": 0.7},
         ])
 
-    def test_method_grids_exclude_unused_penalties(self):
-        grid = default_parameter_grids("improved")["svd"]
-        methods = improvement_method_grids("svd", grid)
-        self.assertEqual(len(methods), 3)
-        for method, _, parameters in methods:
-            self.assertNotIn("reg_implicit", parameters)
+    def test_search_grid_has_one_method_and_leaves_genre_alpha_for_validation(self):
+        self.assertEqual(default_parameter_grids("improved")["svd"]["method"], ["svd_plus_plus"])
+        for method, _ in SVD_IMPROVEMENT_METHODS:
+            grid = default_parameter_grids("improved", improvement_method=method)["svd"]
+            selected, parameters = svd_search_grid(grid)
+            self.assertEqual(selected, method)
+            self.assertEqual(parameters["method"], [method])
             self.assertIn("regularization", parameters)
-            self.assertEqual("time_bins" in parameters, method == "time_aware_bias")
-        with self.assertRaises(ValueError):
-            improvement_method_grids("svd", {"method": ["bad"]})
+            self.assertNotIn("genre_alpha", parameters)
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            svd_search_grid({"method": ["svd_plus_plus", "svd_plus_plus_genre"]})
 
-    def test_runner_reports_three_options_and_refits_each_with_selected_epochs(self):
-        splits = split_data(sample_ratings(), strategy="per_user_temporal")
-        grid = {"factors": [2, 3], "epochs": [3], "regularization": [0.02]}
+    def test_runner_reports_only_the_selected_option_and_refits_with_selected_epochs(self):
+        splits = split_data(sample_ratings())
+        method = "svd_plus_plus_genre"
+        grid = {"method": [method], "factors": [2, 3], "epochs": [3], "regularization": [0.02]}
         refits = []
         original = SVDImproved.fit
 
@@ -193,23 +166,21 @@ class SVDProtocolTests(unittest.TestCase):
             result = run_experiment(splits, None, {"svd": grid}, variant="improved",
                                     algorithms=["svd"], refit_train_validation=True)
         options = result["improvement_options"]["svd"]
-        self.assertEqual(len(options), 3)
-        self.assertEqual(dict(refits), {o["id"]: o["best_iterations"] for o in options})
-        for option in options:
-            self.assertTrue(np.isfinite(option["test"]["rmse"]))
-            self.assertEqual(option["final_parameters"]["epochs"], option["best_iterations"])
-            self.assertEqual([point["factors"] for point in option["factor_curve"]], [2, 3])
-            self.assertAlmostEqual(min(point["rmse"] for point in option["factor_curve"]),
-                                   option["cv"]["rmse"]["mean"])
-        best = min(options, key=lambda o: (o["validation"]["rmse"],
-                                          o["validation"]["mae"], o["id"]))
-        self.assertEqual(result["best_parameters"]["svd"]["method"], best["id"])
-        self.assertEqual(result["test"]["svd"], best["test"])
-        self.assertEqual(result["validation"]["svd"], best["validation"])
+        self.assertEqual([option["id"] for option in options], [method])
+        option, = options
+        self.assertEqual(refits, [(method, option["best_iterations"])])
+        self.assertTrue(np.isfinite(option["test"]["rmse"]))
+        self.assertEqual(option["final_parameters"]["epochs"], option["best_iterations"])
+        self.assertEqual([point["factors"] for point in option["factor_curve"]], [2, 3])
+        self.assertAlmostEqual(min(point["rmse"] for point in option["factor_curve"]),
+                               option["cv"]["rmse"]["mean"])
+        self.assertEqual(result["best_parameters"]["svd"]["method"], method)
+        self.assertEqual(result["test"]["svd"], option["test"])
+        self.assertEqual(result["validation"]["svd"], option["validation"])
         for split in ("validation", "test"):
             expected = {
                 **result[split],
-                **{f"option:svd:{option['id']}": option[split] for option in options},
+                f"option:svd:{method}": option[split],
             }
             for dimension, groups in result["cohort_metrics"][split]["groups"].items():
                 populated = [group for group in groups.values() if group["count"]]
@@ -225,7 +196,7 @@ class SVDProtocolTests(unittest.TestCase):
                         self.assertAlmostEqual(mae, scores["mae"])
 
     def test_test_targets_do_not_affect_model_selection(self):
-        splits = split_data(sample_ratings(), strategy="per_user_temporal")
+        splits = split_data(sample_ratings())
         grid = {"svd": {"factors": [2], "epochs": [2]}}
         first = run_experiment(splits, None, grid, variant="improved", algorithms=["svd"])
         splits["test"] = splits["test"].assign(rating=0.5)
@@ -233,16 +204,6 @@ class SVDProtocolTests(unittest.TestCase):
         for key in ("best_parameters", "best_iterations", "validation", "cv"):
             self.assertEqual(first[key], second[key])
         self.assertNotEqual(first["test"], second["test"])
-
-    def test_linear_improvements_still_have_alpha_curves(self):
-        result = run_experiment(split_data(sample_ratings()), None,
-                                {"linear": {"alpha": [0.1, 1.0], "smoothing": [5.0]}},
-                                variant="improved", algorithms=["linear"])
-        options = result["improvement_options"]["linear"]
-        self.assertEqual(len(options), 4)
-        for option in options:
-            self.assertIn(option["alpha"], (0.1, 1.0))
-            self.assertEqual(len(option["curve"]), 2)
 
 
 if __name__ == "__main__":

@@ -32,9 +32,16 @@ Kết quả tham chiếu:
 | Global Mean | 1.0597692 | 0.8316522 | 1.0591195 | 0.8298801 |
 | Bias Baseline | 0.8642042 | 0.6551170 | 0.8688329 | 0.6572790 |
 
-## 2. Các phương án cải tiến trên dữ liệu 25m
+## 2. Các phương án SVD cải tiến trên dữ liệu 25m
 
-Linear Regression, XGBoost và NCF đã có lượt thực nghiệm cải tiến hoàn tất. Các phương án SVD còn lại chưa có kết quả 25m.
+| Phương án | Trạng thái |
+|---|---|
+| SVD++ | Chưa có kết quả trong bảng |
+| SVD++ + Genre Embeddings | Chưa có kết quả trong bảng |
+
+## 3. Kết quả cải tiến từ cấu hình trước đây
+
+Các số liệu dưới đây được lưu để đối chiếu với các lượt thực nghiệm trước.
 
 ### Linear Regression
 
@@ -82,14 +89,6 @@ Nhận xét ban đầu:
 - Phương án này cải thiện RMSE Validation so với XGBoost cơ sở (`0.8845138`) `0.0103681` (`1.172%`) và MAE Validation `0.0081976` (`1.197%`).
 - So với Bias Baseline (`RMSE Validation=0.8642042`, `MAE=0.6551170`), XGBoost cải tiến vẫn kém hơn `0.0099415` RMSE và `0.0209446` MAE trên Validation.
 - Thêm đặc trưng Genre/Release Year giúp XGBoost vượt phương án chỉ dùng subsampling & regularization; biến thể thêm regularization trong cùng đặc trưng chỉ cải thiện nhẹ tại một số phép đo CV nhưng kém hơn phương án tốt nhất trên Validation và Test.
-
-### SVD
-
-| Phương án | Trạng thái 25m |
-|---|---|
-| SVD with Time-Aware Bias | Chưa có kết quả |
-| SVD++ | Chưa có kết quả |
-| SVD++ + Genre Embeddings | Chưa có kết quả |
 
 ### NCF
 

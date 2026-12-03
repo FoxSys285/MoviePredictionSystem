@@ -1,12 +1,28 @@
-export const IMPROVEMENT_ALGORITHMS = [
-  { id: "linear", name: "Linear Regression" },
-  { id: "xgboost", name: "XGBoost" },
-  { id: "svd", name: "SVD" },
-  { id: "ncf", name: "NCF" },
-] as const;
+const SPLIT_STRATEGY = "per_user_temporal";
+export const EXPERIMENT_SPLIT_LABEL = "Theo từng user · 70/15/15";
+export const SVD_METHOD_NAMES = {
+  svd_plus_plus: "SVD++",
+  svd_plus_plus_genre: "SVD++ + Genre Embeddings",
+} as const;
+export type SvdMethod = keyof typeof SVD_METHOD_NAMES;
 
-export type ImprovementAlgorithm = typeof IMPROVEMENT_ALGORITHMS[number]["id"];
-export type ExperimentMetrics = { rmse: number; mae: number };
+export function isSvdMethod(value: string | null): value is SvdMethod {
+  return value !== null && Object.prototype.hasOwnProperty.call(SVD_METHOD_NAMES, value);
+}
+
+export function currentExperimentJob(job: {
+  variant?: string;
+  algorithms?: string[];
+  split_strategy?: string;
+  scope?: { split_strategy?: string };
+}) {
+  const split = job.scope?.split_strategy || job.split_strategy || SPLIT_STRATEGY;
+  return split === SPLIT_STRATEGY && (
+    job.variant !== "improved" || !job.algorithms || job.algorithms.includes("svd")
+  );
+}
+
+export type ExperimentMetrics = { rmse: number; mae: number; r2?: number | null };
 export type ImprovementOptionResult = {
   id: string;
   name: string;
@@ -17,32 +33,36 @@ export type ImprovementOptionResult = {
   included_ratings?: number | null;
   validation: ExperimentMetrics;
   test: ExperimentMetrics;
-  curve?: { alpha: number; rmse: number; mae: number }[];
   validation_alpha_curve?: { alpha: number; rmse: number; mae: number }[];
   validation_selection?: ExperimentMetrics;
   alpha_selection?: "validation";
   factor_curve?: { factors: number; rmse: number; mae: number }[];
-  depth_curve?: { max_depth: number; rmse: number; mae: number }[];
+  parameters?: Record<string, unknown>;
+  best_iterations?: number;
 };
 // Only explicit option results from the selected run belong here. Legacy flat
 // "improved" metrics do not identify a user-configured improvement option.
-export type ImprovementOptionResults = Partial<Record<ImprovementAlgorithm, ImprovementOptionResult[]>>;
+export type ImprovementOptionResults = { svd?: ImprovementOptionResult[] };
+
+export function improvementMethod(id: string) {
+  return id.slice(id.lastIndexOf(":") + 1);
+}
 
 function validMetrics(metrics: ExperimentMetrics | undefined) {
-  return metrics && [metrics.rmse, metrics.mae].every((value) => Number.isFinite(value) && value >= 0);
+  return metrics && [metrics.rmse, metrics.mae].every((value) => Number.isFinite(value) && value >= 0)
+    && (metrics.r2 == null || Number.isFinite(metrics.r2));
 }
 
 function selectionMetrics(option: ImprovementOptionResult) {
   return option.validation_selection || option.validation;
 }
 
-export function rankedImprovementOptions(options: ImprovementOptionResults, algorithm: ImprovementAlgorithm) {
+export function rankedImprovementOptions(options: ImprovementOptionResult[] = []) {
   const seen = new Set<string>();
-  return (options[algorithm] || []).filter((option) => {
-    if (!option || typeof option.id !== "string" || !option.id.trim()
-      || (algorithm === "svd" && option.id === "separate_regularization")
+  return options.filter((option) => {
+    if (!option || typeof option.id !== "string"
+      || !isSvdMethod(improvementMethod(option.id))
       || typeof option.name !== "string" || !option.name.trim()
-      || (algorithm === "linear" && (!Number.isFinite(option.alpha) || option.alpha! <= 0))
       || (option.validation_selection != null && !validMetrics(option.validation_selection))
       || !validMetrics(option.validation) || !validMetrics(option.test) || seen.has(option.id)) return false;
     seen.add(option.id);
@@ -50,10 +70,4 @@ export function rankedImprovementOptions(options: ImprovementOptionResults, algo
   }).sort((left, right) => selectionMetrics(left).rmse - selectionMetrics(right).rmse
     || selectionMetrics(left).mae - selectionMetrics(right).mae
     || left.id.localeCompare(right.id, "en"));
-}
-
-export function bestImprovementOptions(options: ImprovementOptionResults) {
-  return IMPROVEMENT_ALGORITHMS.map((algorithm) => ({
-    ...algorithm, option: rankedImprovementOptions(options, algorithm.id)[0],
-  }));
 }

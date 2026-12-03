@@ -18,7 +18,7 @@ millisecond cho website. Không phụ thuộc việc CSV đã được sắp x�
 Dataset nhỏ hơn 5 user hiển thị số user thực có.
 
 Lịch sử được nhập một lần vào SQLite, ánh xạ tường minh bằng bảng dataset_profiles.
-Không sửa CSV gốc hoặc dataset_cleaned. Mở lại Login hay khởi động lại backend
+Không sửa CSV gốc hoặc `data`. Mở lại Login hay khởi động lại backend
 không nhập lại phim đã xóa, không ghi đè điểm đã sửa. Thay dataset/path/metadata
 CSV sẽ tạo nhóm tài khoản demo mới theo dấu nhận dạng nguồn; giữ nguyên nhóm cũ.
 Đánh giá sửa/xóa/thêm trên một demo sẽ được người cùng dùng tài khoản đó nhìn thấy.

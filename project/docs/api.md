@@ -8,8 +8,9 @@ Swagger `/docs` cung cấp schema và thử request trực tiếp.
 | GET | `/health` | Trạng thái API, dataset, dữ liệu đã chuẩn bị và mô hình |
 | GET | `/models` | Bốn thuật toán chính và ba thuật toán tham chiếu, cùng trạng thái artifact |
 | GET | `/experiments/runs` | Lịch sử và tiến độ thực nghiệm từ web hoặc CLI |
-| POST | `/experiments/runs` | Khởi chạy worker với variant, algorithms, max_users, seed, refit_85 và split_strategy; trả 202, hoặc 409 nếu mục đang chạy cấu hình khác |
-| GET | `/experiments/comparison?sample_size=250k&split_strategy=per_user_temporal` | So sánh kết quả trên cùng mẫu đầu vào, giao thức chia và chế độ refit |
+| POST | `/experiments/runs` | Khởi chạy worker với `variant`, `algorithms`, `sample_size` hoặc `max_users`, `seed` và `refit_85`. Phiên bản `improved` dùng `algorithms: ["svd"]` và một `improvement_method` là `svd_plus_plus` (mặc định) hoặc `svd_plus_plus_genre`. Chia cố định 70/15/15 theo từng user. |
+| POST | `/experiments/runs/independent-test` | Nhận `multipart/form-data` để chạy thuật toán cơ sở trên Test CSV độc lập, sau khi Train/Validation bằng dữ liệu gốc |
+| GET | `/experiments/comparison?sample_size=250k` | So sánh hai phương án SVD cải tiến trên cùng mẫu, cùng các dòng Test và cùng chế độ refit |
 | GET | `/experiments/runs/{run_id}` | Trạng thái và kết quả của một lượt thực nghiệm |
 | GET | `/experiments/runs/{run_id}/result` | Tải kết quả JSON sau khi hoàn tất; trả 409 khi chưa xong |
 | GET | `/experiments/runs/{run_id}/logs?cursor=0` | Đọc log nối tiếp; trả entries, next_cursor, has_more, reset |
@@ -30,6 +31,15 @@ Swagger `/docs` cung cấp schema và thử request trực tiếp.
 | GET | `/auth/me` | Tài khoản của phiên hiện tại, 401 nếu chưa đăng nhập |
 | POST | `/auth/logout` | Thu hồi phiên, xóa cookie |
 | POST | `/contact` | Lưu name/email/subject/message vào SQLite; không gửi email |
+
+`/experiments/runs/independent-test` nhận nhiều trường `algorithms` (mỗi thuật
+toán một trường), `sample_size`, `seed`, `refit_85` và file `test_file`. CSV cần
+có `userId`, `movieId`, `rating`; mỗi cặp user/phim xuất hiện tối đa một lần.
+ID phải dùng cùng hệ mã với dữ liệu gốc; mọi dòng trong file chỉ dùng để chấm
+Test sau khi đã chốt mô hình. Không yêu cầu file chiếm 15% dữ liệu.
+Kết quả Validation/Test báo RMSE, MAE và R²; R² được trả `null` nếu rating thật
+không có phương sai. Test độc lập có metadata `source`, `ratings`, `users`, tên
+file và SHA-256 trong `scope.test_evaluation`.
 
 Request dự đoán:
 

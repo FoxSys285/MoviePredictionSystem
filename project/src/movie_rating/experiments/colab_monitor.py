@@ -7,6 +7,9 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Thread
 
+from movie_rating.experiments import SVD_METHOD_NAMES
+from movie_rating.experiments.colab_queue import PLAN, pending_stage, stage_key
+
 NAMES = {"linear": "Linear Regression", "xgboost": "XGBoost", "svd": "SVD", "ncf": "NCF"}
 STATUS = {"pending": "Chờ", "running": "Đang chạy", "completed": "Hoàn tất",
           "failed": "Lỗi", "interrupted": "Bị ngắt", "completed_with_errors": "Có lượt lỗi",
@@ -26,26 +29,28 @@ def render_progress(artifacts, batch_id):
     state = read_json(folder / "queue.json")
     setup = read_json(folder / "setup.json")
     if not state:
-        state = {"status": setup.get("status", "pending"), "stages": [
-            {"variant": variant, "algorithm": algorithm, "status": "pending"}
-            for variant in ("baseline", "improved") for algorithm in NAMES]}
+        state = {"status": setup.get("status", "pending"),
+                 "stages": [pending_stage(*key) for key in PLAN]}
+
     def escape(value):
         return html.escape(str(value))
     rows, current, events, scope, counts = [], {}, [], {}, {}
     completed = 0
-    for index, stage in enumerate(state.get("stages", []), 1):
+    stages = [stage for stage in state.get("stages", []) if stage_key(stage) in PLAN]
+    for index, stage in enumerate(stages, 1):
         job = read_json(artifacts / "experiments" / stage.get("run_id", "_") / "job.json")
         status = stage["status"]
         completed += status == "completed"
         progress = 100 if status == "completed" else job.get("progress", 0)
         label = "Cơ sở" if stage["variant"] == "baseline" else "Cải tiến"
-        rows.append(f"<tr><td>{index}/8</td><td>{label}</td>"
-                    f"<td>{NAMES[stage['algorithm']]}</td>"
+        name = SVD_METHOD_NAMES.get(stage.get("improvement_method"), NAMES[stage["algorithm"]])
+        rows.append(f"<tr><td>{index}/{len(stages)}</td><td>{label}</td>"
+                    f"<td>{escape(name)}</td>"
                     f"<td>{STATUS.get(status, escape(status))}</td>"
                     f"<td><progress max='100' value='{int(progress)}'></progress> "
                     f"{int(progress)}%</td><td>{escape(job.get('stage', ''))}</td></tr>")
         if status == "running":
-            current = {**job, "algorithm_name": NAMES[stage["algorithm"]], "variant_name": label}
+            current = {**job, "algorithm_name": name, "variant_name": label}
             scope = job.get("scope", {})
             counts = job.get("search_counts", {})
             log = artifacts / "experiments" / stage["run_id"] / "events.jsonl"
@@ -74,7 +79,7 @@ def render_progress(artifacts, batch_id):
     timestamp = datetime.now(timezone(timedelta(hours=7))).isoformat(timespec="seconds")
     status_name = STATUS.get(state.get("status"), escape(state.get("status", "Chờ khởi động")))
     return ("<div style='font:14px system-ui;line-height:1.6'>"
-            f"<h3>MovieLens 25M · 70/15/15 · Đã hoàn tất {completed}/8</h3>"
+            f"<h3>MovieLens 25M · 70/15/15 · Đã hoàn tất {completed}/{len(stages)}</h3>"
             f"<p><b>Trạng thái: {status_name}</b>"
             f" · Cập nhật: {escape(timestamp)}</p>"
             f"<p><b>Đang chạy: {escape(current.get('algorithm_name', '—'))} "

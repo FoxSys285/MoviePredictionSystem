@@ -182,7 +182,7 @@ Deep Q-Network thay bảng Q bằng mạng nơ-ron để xấp xỉ giá trị h
 
 ### 3.1.1. Nguồn dữ liệu và cấu trúc tệp
 
-Đề tài sử dụng MovieLens 25M do GroupLens Research thuộc University of Minnesota công bố. Bộ dữ liệu được phát hành tháng 12/2019 và gồm dữ liệu rating cùng metadata phim, nhãn cộng đồng và liên kết ngoài [1], [2]. Trong repository hiện có bản CSV đã làm sạch tại thư mục dataset_cleaned; bản rating gốc không bị ghi đè.
+Đề tài sử dụng MovieLens 25M do GroupLens Research thuộc University of Minnesota công bố. Bộ dữ liệu được phát hành tháng 12/2019 và gồm dữ liệu rating cùng metadata phim, nhãn cộng đồng và liên kết ngoài [1], [2]. Trong workspace hiện có bản CSV đã làm sạch tại thư mục data; dữ liệu đầu vào không bị ghi đè.
 
 **Bảng 3.1: Các tệp trong MovieLens 25M và vai trò trong đồ án**
 
@@ -214,7 +214,7 @@ Thống kê toàn bộ CSV trong workspace cho thấy dữ liệu có hơn 25 tr
 
 ### 3.1.3. Làm sạch, giá trị thiếu và biểu diễn thưa
 
-Bản dataset_cleaned kiểm tra schema, khóa ID, rating hợp lệ, tham chiếu movieId và các trường văn bản. Báo cáo kiểm tra dữ liệu đi kèm ghi lại thay đổi và dấu vân tay file. Các cặp user–movie không có rating được giữ ở trạng thái chưa biết; không điền bằng 0. Việc thiếu tương tác là đặc tính của dữ liệu thưa, không phải một giá trị rating cần chuẩn hóa.
+Bản data kiểm tra schema, khóa ID, rating hợp lệ, tham chiếu movieId và các trường văn bản. Báo cáo làm sạch ghi lại thay đổi và dấu vân tay file. Các cặp user–movie không có rating được giữ ở trạng thái chưa biết; không điền bằng 0. Việc thiếu tương tác là đặc tính của dữ liệu thưa, không phải một giá trị rating cần chuẩn hóa.
 
 Mã dự án không tạo ma trận dense có kích thước 162.541×62.423. Các mô hình rating học trên những dòng (userId, movieId, rating) đã quan sát; các thao tác cần sparse structure dùng biểu diễn thưa hoặc xử lý theo batch. Riêng phân cụm và giảm chiều dùng hồ sơ user–genre có số chiều nhỏ hơn, được tính từ phần Train.
 

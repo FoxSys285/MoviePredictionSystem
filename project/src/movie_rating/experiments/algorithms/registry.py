@@ -1,13 +1,10 @@
 """Map frontend algorithm IDs and variants to their implementation classes."""
 
 from movie_rating.experiments.algorithms.base import MovieAlgorithm
-from movie_rating.experiments.algorithms.linear_regression import (
-    LinearRegressionBaseline,
-    LinearRegressionImproved,
-)
-from movie_rating.experiments.algorithms.ncf import NCFBaseline, NCFImproved
+from movie_rating.experiments.algorithms.linear_regression import LinearRegressionBaseline
+from movie_rating.experiments.algorithms.ncf import NCFBaseline
 from movie_rating.experiments.algorithms.svd import SVDBaseline, SVDImproved
-from movie_rating.experiments.algorithms.xgboost import XGBoostBaseline, XGBoostImproved
+from movie_rating.experiments.algorithms.xgboost import XGBoostBaseline
 
 ALGORITHM_REGISTRY = {
     "baseline": {
@@ -17,10 +14,7 @@ ALGORITHM_REGISTRY = {
         "ncf": NCFBaseline,
     },
     "improved": {
-        "linear": LinearRegressionImproved,
-        "xgboost": XGBoostImproved,
         "svd": SVDImproved,
-        "ncf": NCFImproved,
     },
 }
 

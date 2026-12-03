@@ -15,6 +15,8 @@ export function ExperimentMetricsTable({ rows, bestKey, labelTitle = "Mô hình"
   const metric = (value: number) => value.toLocaleString(locale, {
     minimumFractionDigits: 4, maximumFractionDigits: 4,
   });
+  const r2Metric = (value: number | null | undefined) =>
+    value == null ? "—" : metric(value);
   const globalMean = rows.find((row) => row.key === "global_mean");
   const biasBaseline = rows.find((row) => row.key === "bias_baseline");
   const includeBaselineSummary = showBaselineComparisons || showBaselineSummary;
@@ -52,18 +54,22 @@ export function ExperimentMetricsTable({ rows, bestKey, labelTitle = "Mô hình"
           key={row.key}>
           <strong>{row.label}</strong>
           <table className="experiment-baseline-metrics" aria-label={`${row.label} · ${t("Chỉ số baseline")}`}>
-            <thead><tr><th scope="col" /><th scope="col">RMSE</th><th scope="col">MAE</th></tr></thead>
+            <thead><tr><th scope="col" /><th scope="col">RMSE</th><th scope="col">MAE</th>
+              <th scope="col">R²</th></tr></thead>
             <tbody>
-              <tr><th scope="row">Validation</th><td>{metric(row.validation.rmse)}</td><td>{metric(row.validation.mae)}</td></tr>
-              <tr><th scope="row">Test</th><td>{metric(row.test.rmse)}</td><td>{metric(row.test.mae)}</td></tr>
+              <tr><th scope="row">Validation</th><td>{metric(row.validation.rmse)}</td>
+                <td>{metric(row.validation.mae)}</td><td>{r2Metric(row.validation.r2)}</td></tr>
+              <tr><th scope="row">Test</th><td>{metric(row.test.rmse)}</td>
+                <td>{metric(row.test.mae)}</td><td>{r2Metric(row.test.r2)}</td></tr>
             </tbody>
           </table>
         </div>)}
       </div>}
       <table className={`experiment-result-table${biasBaseline && (showBaselineComparisons || showSingleBiasComparison)
         ? " has-bias-comparison" : ""}${hasBaselineComparisons ? " has-reference-comparisons" : ""}`}>
-        <caption>{t("RMSE và MAE càng thấp càng tốt. Test được đánh giá sau khi chốt mô hình.")}</caption>
-        <thead><tr><th>{t(labelTitle)}</th><th>Validation RMSE</th><th>Validation MAE</th><th>Test RMSE</th><th>Test MAE</th>
+        <caption>{t("RMSE và MAE càng thấp càng tốt; R² càng cao càng tốt và có thể âm. Test được chấm sau khi chốt mô hình.")}</caption>
+        <thead><tr><th>{t(labelTitle)}</th><th>Validation RMSE</th><th>Validation MAE</th><th>Validation R²</th>
+          <th>Test RMSE</th><th>Test MAE</th><th>Test R²</th>
           {showBaselineComparisons ? <>
             {globalMean && <th>{t("Global Mean (Test)")}</th>}
             {biasBaseline && <th>{t("Bias baseline (Test)")}</th>}
@@ -72,7 +78,8 @@ export function ExperimentMetricsTable({ rows, bestKey, labelTitle = "Mô hình"
         <tbody>{displayRows.map((row) => <tr key={row.key} className={row.key === bestKey ? "is-best" : undefined}>
           <th scope="row">{row.label}{row.key === bestKey && <span className="experiment-best-badge">{t("Tốt nhất theo Validation")}</span>}</th>
           <td>{metric(row.validation.rmse)}</td><td>{metric(row.validation.mae)}</td>
-          <td>{metric(row.test.rmse)}</td><td>{metric(row.test.mae)}</td>
+          <td>{r2Metric(row.validation.r2)}</td><td>{metric(row.test.rmse)}</td>
+          <td>{metric(row.test.mae)}</td><td>{r2Metric(row.test.r2)}</td>
           {showBaselineComparisons && globalMean && <td className="experiment-bias-comparison">
             {renderDifference(row, globalMean)}
           </td>}

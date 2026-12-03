@@ -12,19 +12,10 @@ ALGORITHMS = (*PRIMARY_ALGORITHMS, "baseline", "item_knn", "nmf")
 
 
 class DataSettings(BaseModel):
-    directory: str = "../dataset"
+    directory: str = "../data"
     user_sample_fraction: float = Field(default=1.0, gt=0, le=1)
     chunksize: int = Field(default=500_000, gt=0)
-    train_fraction: float = Field(default=0.8, gt=0, lt=1)
-    validation_fraction: float = Field(default=0.1, gt=0, lt=1)
-    split_strategy: Literal["per_user_temporal", "global_temporal"] = "per_user_temporal"
     minimum_user_ratings: int = Field(default=10, ge=3)
-
-    @model_validator(mode="after")
-    def validate_split(self):
-        if self.train_fraction + self.validation_fraction >= 1:
-            raise ValueError("The split must leave a nonempty test fraction.")
-        return self
 
 
 class TrainingSettings(BaseModel):

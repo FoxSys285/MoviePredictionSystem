@@ -1,29 +1,7 @@
-"""Compiled SGD kernels for time-aware SVD and implicit-feedback SVD++."""
+"""Compiled SGD kernels for implicit-feedback SVD++."""
 
 import numpy as np
 from numba import njit
-
-
-@njit(cache=True)
-def time_epoch(users, items, values, bins, deviations, order, p, q, bu, bi, slopes,
-               time_bias, mean, rate, reg):
-    squared_error = 0.0
-    for row in order:
-        u, i, b, dev = users[row], items[row], bins[row], deviations[row]
-        prediction = mean + bu[u] + bi[i] + slopes[u] * dev + time_bias[b]
-        for f in range(p.shape[1]):
-            prediction += p[u, f] * q[i, f]
-        error = values[row] - prediction
-        squared_error += error * error
-        bu[u] += rate * (error - reg * bu[u])
-        bi[i] += rate * (error - reg * bi[i])
-        slopes[u] += rate * (error * dev - reg * slopes[u])
-        time_bias[b] += rate * (error - reg * time_bias[b])
-        for f in range(p.shape[1]):
-            old_p, old_q = p[u, f], q[i, f]
-            p[u, f] += rate * (error * old_q - reg * old_p)
-            q[i, f] += rate * (error * old_p - reg * old_q)
-    return squared_error / len(values)
 
 
 @njit(cache=True)

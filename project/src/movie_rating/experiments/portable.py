@@ -16,12 +16,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from movie_rating.experiments import (
+    ALGORITHM_IDS,
+    SPLIT_STRATEGY,
+    SVD_METHOD_NAMES,
+    resolve_improvement_method,
+)
+
 PROJECT = Path(__file__).resolve().parents[3]
 RUN_FILES = frozenset({
     "job.json", "result.json", "baseline.json", "improved.json", "configuration.json",
     "provenance.json", "environment.json", "events.jsonl", "stdout.log", "stderr.log",
     "error.log", "data/train.parquet", "data/validation.parquet", "data/test.parquet",
-    "data/movies.parquet",
+    "data/movies.parquet", "data/independent_test.parquet",
 })
 
 
@@ -174,9 +181,19 @@ def import_run(archive_path, root):
 
 
 def run_colab(dataset, artifacts, algorithms, variant="both", sample_size="250k", seed=42,
-              split_strategy="per_user_temporal", refit_85=True, *, run_id=None,
-              prepared_from=None):
+              refit_85=True, *, run_id=None, prepared_from=None, improvement_method=None):
     """Run the existing CLI with persistent logs and local temporary feature buffers."""
+    if variant not in {"baseline", "improved", "both"}:
+        raise ValueError(f"Unknown experiment variant: {variant}")
+    requested = set(algorithms)
+    if not requested or len(requested) != len(algorithms) or requested - set(ALGORITHM_IDS):
+        raise ValueError("Choose at least one unique supported algorithm.")
+    if variant == "improved" and requested != {"svd"}:
+        raise ValueError("Improved experiments support SVD only.")
+    if variant == "both" and "svd" not in requested:
+        raise ValueError("Combined experiments need SVD for the improved variant.")
+    improvement_method = resolve_improvement_method(variant, improvement_method)
+    algorithms = [algorithm for algorithm in ALGORITHM_IDS if algorithm in requested]
     dataset, artifacts = dataset.resolve(), artifacts.resolve()
     for name in ("ratings.csv", "movies.csv"):
         if not (dataset / name).is_file():
@@ -186,14 +203,21 @@ def run_colab(dataset, artifacts, algorithms, variant="both", sample_size="250k"
         _run_id(prepared_from)
     folder = artifacts / "experiments" / run_id
     folder.mkdir(parents=True, exist_ok=False)
-    _write_json(folder / "job.json", {
-        "id": run_id, "name": f"Colab {variant}: {' + '.join(algorithms)} ({sample_size})",
+    model_names = " + ".join(algorithms)
+    if improvement_method is not None:
+        name = SVD_METHOD_NAMES[improvement_method]
+        model_names = name if variant == "improved" else f"{model_names} / {name}"
+    job = {
+        "id": run_id, "name": f"Colab {variant}: {model_names} ({sample_size})",
         "status": "queued", "stage": "queued", "progress": 0,
         "created_at": datetime.now(UTC).isoformat(), "variant": variant,
         "algorithms": algorithms, "sample_size": sample_size, "seed": seed,
-        "refit_85": refit_85, "split_strategy": split_strategy,
+        "refit_85": refit_85, "split_strategy": SPLIT_STRATEGY,
         "message": "Starting Colab worker",
-    })
+    }
+    if improvement_method is not None:
+        job["improvement_method"] = improvement_method
+    _write_json(folder / "job.json", job)
     packages = {}
     for name in ("numpy", "pandas", "scikit-learn", "xgboost", "torch", "numba",
                  "scipy", "pyarrow"):
@@ -209,8 +233,9 @@ def run_colab(dataset, artifacts, algorithms, variant="both", sample_size="250k"
     })
     command = [sys.executable, "-u", "-m", "movie_rating.experiments.run", "--queued",
                "--run-id", run_id, "--variant", variant, "--sample-size", sample_size,
-               "--seed", str(seed), "--split-strategy", split_strategy,
-               "--algorithms", *algorithms]
+               "--seed", str(seed), "--algorithms", *algorithms]
+    if improvement_method is not None:
+        command += ["--improvement-method", improvement_method]
     if refit_85:
         command.append("--refit-85")
     if prepared_from:
@@ -270,13 +295,12 @@ def main():
     run = commands.add_parser("run", help="Run with persistent stdout/stderr and environment")
     run.add_argument("--dataset", type=Path, required=True)
     run.add_argument("--artifacts", type=Path, required=True)
-    run.add_argument("--algorithms", nargs="+", choices=["linear", "xgboost", "svd", "ncf"],
-                     required=True)
+    run.add_argument("--algorithms", nargs="+", choices=ALGORITHM_IDS, required=True)
     run.add_argument("--variant", choices=["baseline", "improved", "both"], default="both")
+    run.add_argument("--improvement-method", choices=SVD_METHOD_NAMES,
+                     help="One method for improved or both (default: svd_plus_plus)")
     run.add_argument("--sample-size", choices=["250k", "all"], default="250k")
     run.add_argument("--seed", type=int, default=42)
-    run.add_argument("--split-strategy", choices=["per_user_temporal", "global_temporal"],
-                     default="per_user_temporal")
     run.add_argument("--no-refit-85", action="store_true")
     run.add_argument("--run-id")
     run.add_argument("--prepared-from")
@@ -289,12 +313,12 @@ def main():
         elif args.command == "import":
             print(import_run(args.archive, args.root))
         else:
-            if args.seed < 0 or len(args.algorithms) != len(set(args.algorithms)):
-                raise ValueError("Seed must be nonnegative; algorithms must be unique")
-            algorithms = [a for a in ("linear", "xgboost", "svd", "ncf") if a in args.algorithms]
-            run_colab(args.dataset, args.artifacts, algorithms, args.variant, args.sample_size,
-                      args.seed, args.split_strategy, not args.no_refit_85,
-                      run_id=args.run_id, prepared_from=args.prepared_from)
+            if args.seed < 0:
+                raise ValueError("Seed must be nonnegative.")
+            run_colab(args.dataset, args.artifacts, args.algorithms, args.variant, args.sample_size,
+                      args.seed, not args.no_refit_85,
+                      run_id=args.run_id, prepared_from=args.prepared_from,
+                      improvement_method=args.improvement_method)
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as error:
         parser.exit(1, f"{error}\n")
 

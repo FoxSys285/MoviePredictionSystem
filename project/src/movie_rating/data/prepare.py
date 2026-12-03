@@ -39,33 +39,6 @@ def load_ratings(settings: Settings) -> pd.DataFrame:
     return ratings
 
 
-def chronological_split(ratings: pd.DataFrame, train_fraction: float, validation_fraction: float):
-    ordered = ratings.sort_values("timestamp", kind="stable").reset_index(drop=True)
-    n = len(ordered)
-    if n < 3 or not (0 < train_fraction < train_fraction + validation_fraction < 1):
-        raise ValueError("Invalid split fractions or insufficient ratings.")
-    # Keep equal timestamps together at the boundary.
-    train_time = int(ordered.iloc[max(0, int(n * train_fraction) - 1)].timestamp)
-    val_time = int(
-        ordered.iloc[max(0, int(n * (train_fraction + validation_fraction)) - 1)].timestamp
-    )
-    train = ordered.loc[ordered.timestamp <= train_time].copy()
-    validation = ordered.loc[(ordered.timestamp > train_time) & (ordered.timestamp <= val_time)]
-    test = ordered.loc[ordered.timestamp > val_time]
-    if any(part.empty for part in (train, validation, test)):
-        raise ValueError("Timestamp boundaries produce an empty split; use more varied data.")
-    return {"train": train, "validation": validation.copy(), "test": test.copy()}
-
-
-def user_chronological_split(ratings, minimum_ratings=10):
-    """Personalization protocol: strict temporal boundaries within each user.
-
-    Users with short histories or inseparable timestamp groups are excluded.
-    Other users' timelines can overlap; this is not a global future simulation.
-    """
-    return user_temporal_split(ratings, minimum_ratings=minimum_ratings)[0]
-
-
 def prepare(settings: Settings) -> dict:
     destination = settings.artifacts_dir / "data"
     if destination.exists() and any(destination.iterdir()):
@@ -73,24 +46,9 @@ def prepare(settings: Settings) -> dict:
             "Prepared data already exists. Use a new artifacts_directory to prepare another dataset."
         )
     ratings = load_ratings(settings)
-    exclusion = None
-    if settings.data.split_strategy == "per_user_temporal":
-        splits, exclusion = user_temporal_split(
-            ratings,
-            settings.data.train_fraction,
-            settings.data.validation_fraction,
-            settings.data.minimum_user_ratings,
-        )
-        protocol = (
-            PERSONALIZED_PROTOCOL
-            if settings.data.train_fraction == 0.7 and settings.data.validation_fraction == 0.15
-            else "per_user_temporal_custom_v2"
-        )
-    else:
-        splits = chronological_split(
-            ratings, settings.data.train_fraction, settings.data.validation_fraction
-        )
-        protocol = "global_temporal_70_15_15_v1"
+    splits, exclusion = user_temporal_split(
+        ratings, minimum_ratings=settings.data.minimum_user_ratings,
+    )
     movies_path = settings.dataset_dir / "movies.csv"
     if not movies_path.is_file():
         raise FileNotFoundError(f"Missing {movies_path}.")
@@ -103,7 +61,7 @@ def prepare(settings: Settings) -> dict:
         raise ValueError("Some ratings refer to IDs missing from movies.csv.")
     source = settings.dataset_dir / "ratings.csv"
     manifest = {
-        "protocol": protocol,
+        "protocol": PERSONALIZED_PROTOCOL,
         "exclusions": exclusion,
         "created_at": datetime.now(UTC).isoformat(),
         "source": str(source),

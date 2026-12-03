@@ -65,18 +65,17 @@
 .experiment-algorithm-option:focus-within { outline: 2px solid var(--red); outline-offset: 3px; }
 .experiment-algorithm-option.is-selected { border-color: #c03b54; background: #30171f; color: #fff; }
 
-.experiment-improved-intro { margin-top: 12px; color: var(--muted); font-size: 15px; line-height: 1.8; }
-.experiment-improved-algorithm { display: grid; gap: 10px; margin-top: 24px; }
-.experiment-improved-algorithm label { font-size: 15px; font-weight: 500; }
-.experiment-improved-select { position: relative; }
-.experiment-improved-select select { appearance: none; display: block; width: 100%; min-height: 50px; padding: 12px 48px 12px 22px; border: 1px solid #3b4854; border-radius: 28px; background: transparent; color: inherit; font: inherit; font-size: 15px; cursor: pointer; }
-.experiment-improved-select select:hover { border-color: #a24658; }
-.experiment-improved-select select:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
-.experiment-improved-select select:disabled { opacity: .65; cursor: default; }
-.experiment-improved-select option { color: #dce4ec; background: #101923; }
-.experiment-improved-select > svg { position: absolute; top: 50%; right: 20px; transform: translateY(-50%); pointer-events: none; color: var(--muted); }
+.experiment-fixed-field { display: grid; gap: 6px; margin: 0; font-size: 14px; }
+.experiment-fixed-field dt { color: var(--muted); }
+.experiment-fixed-field dd { margin: 0; font-weight: 600; }
 .experiment-sample-size { display: grid; gap: 10px; width: min(100%, 440px); margin-top: 24px; }
 .experiment-sample-size > label { font-size: 15px; font-weight: 500; }
+.experiment-test-data-picker { display: grid; gap: 10px; width: min(100%, 520px); margin-top: 24px; }
+.experiment-test-data-picker > label { font-size: 15px; font-weight: 500; }
+.experiment-test-data-picker input[type="file"] { width: 100%; min-height: 44px; margin-top: 4px; color: inherit; font: inherit; }
+.experiment-test-data-picker input[type="file"]::file-selector-button { min-height: 40px; margin-right: 12px; padding: 8px 12px; border: 1px solid #3b4854; border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.experiment-test-data-picker input[type="file"]:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+.experiment-test-data-note { color: var(--muted); font-size: 13px; line-height: 1.7; }
 .experiment-sample-select { position: relative; }
 .experiment-sample-select select { appearance: none; display: block; width: 100%; min-height: 50px; padding: 12px 48px 12px 22px; border: 1px solid #3b4854; border-radius: 28px; background: transparent; color: inherit; font: inherit; font-size: 15px; cursor: pointer; }
 .experiment-sample-select select:hover { border-color: #a24658; }
@@ -84,26 +83,17 @@
 .experiment-sample-select select:disabled { opacity: .65; cursor: default; }
 .experiment-sample-select option { color: #dce4ec; background: #101923; }
 .experiment-sample-select > svg { position: absolute; top: 50%; right: 20px; transform: translateY(-50%); pointer-events: none; color: var(--muted); }
-.experiment-improvement-plans { margin-top: 24px; padding-top: 28px; border-top: 1px solid #293340; }
-.experiment-improvement-plans-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 16px; }
-.experiment-improvement-plans-heading h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.6; }
-.experiment-improvement-plans-heading > span { color: var(--muted); font-size: 13px; }
 .experiment-improvement-empty { padding: 22px 20px; border: 1px solid #293340; border-radius: 8px; }
 .experiment-improvement-empty p { font-size: 15px; line-height: 1.8; }
 .experiment-improvement-empty p + p { margin-top: 6px; color: var(--muted); font-size: 14px; }
 .experiment-improvement-options-note { margin-bottom: 14px; color: var(--muted); font-size: 14px; line-height: 1.7; }
-.experiment-improvement-option-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.experiment-improvement-option-list li { display: grid; gap: 5px; padding: 14px 16px; border: 1px solid #293340; border-radius: 6px; background: #101923; }
-.experiment-improvement-option-list strong { font-size: 14px; font-weight: 600; }
-.experiment-improvement-option-list span { color: var(--muted); font-size: 13px; line-height: 1.65; }
-html[data-theme="light"] .experiment-improved-select select { border-color: #c6cfd8; }
-html[data-theme="light"] .experiment-improved-select option { color: #263241; background: #fff; }
+.experiment-improvement-picker .experiment-algorithm-grid { grid-template-columns: minmax(0, 1fr); }
+.experiment-improvement-option-copy { display: grid; gap: 5px; }
+.experiment-improvement-option-copy strong { font-size: 15px; font-weight: 600; }
+.experiment-improvement-option-copy > span { color: var(--muted); font-size: 13px; line-height: 1.65; }
 html[data-theme="light"] .experiment-sample-select select { border-color: #c6cfd8; }
 html[data-theme="light"] .experiment-sample-select option { color: #263241; background: #fff; }
-html[data-theme="light"] .experiment-improvement-plans,
-html[data-theme="light"] .experiment-improvement-empty,
-html[data-theme="light"] .experiment-improvement-option-list li { border-color: #dbe1e7; }
-html[data-theme="light"] .experiment-improvement-option-list li { background: #fff; }
+html[data-theme="light"] .experiment-improvement-empty { border-color: #dbe1e7; }
 
 .experiment-dataset { margin-top: 32px; padding-top: 28px; border-top: 1px solid #293340; }
 .experiment-dataset h3 { font-size: 18px; font-weight: 600; }
@@ -146,13 +136,9 @@ html[data-theme="light"] .experiment-improvement-option-list li { background: #f
 .experiment-algorithm-picker:disabled input { cursor: default; }
 .experiment-runner { margin-top: 28px; padding-top: 28px; border-top: 1px solid #293340; }
 .experiment-run-settings { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); align-items: end; gap: 16px 24px; margin-bottom: 20px; }
-.experiment-run-settings > label:first-child { display: grid; gap: 8px; font-size: 14px; }
-.experiment-run-settings select { width: 100%; min-height: 46px; padding: 8px 12px; border: 1px solid #3b4854; border-radius: 6px; background: #101923; color: inherit; font: inherit; }
-.experiment-run-settings select:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
 .experiment-refit-option { display: flex; align-items: center; gap: 10px; min-height: 46px; color: var(--muted); font-size: 14px; line-height: 1.6; cursor: pointer; }
 .experiment-refit-option input { width: 18px; height: 18px; flex: 0 0 auto; margin: 0; accent-color: var(--red); }
 .experiment-refit-option input:disabled { cursor: default; }
-.experiment-run-settings select:disabled { opacity: .65; cursor: default; }
 .experiment-run-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; }
 .experiment-run-actions > span { color: var(--muted); font-size: 13px; line-height: 1.8; }
 .experiment-run-actions .button { font-size: 14px; min-height: 46px; }
@@ -183,7 +169,6 @@ html[data-theme="light"] .experiment-improvement-option-list li { background: #f
 html[data-theme="light"] .experiment-runner,
 html[data-theme="light"] .experiment-run-monitor,
 html[data-theme="light"] .experiment-log { border-color: #dbe1e7; }
-html[data-theme="light"] .experiment-run-settings select { border-color: #c6cfd8; background: #f8fafc; }
 html[data-theme="light"] .experiment-run-monitor { background: #f8fafc; }
 html[data-theme="light"] .experiment-log { color: #263241; background: #fff; }
 html[data-theme="light"] .experiment-log time { color: #647387; }
@@ -210,12 +195,7 @@ html[data-theme="light"] .experiment-log .is-error { color: #b71d3a; }
 .experiment-improvement-comparison { display: grid; gap: 24px; min-width: 0; padding-top: 24px; border-top: 1px solid #293340; }
 .experiment-comparison-intro h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.6; }
 .experiment-comparison-intro p { margin-top: 12px; font-size: 14px; line-height: 1.8; color: var(--muted); }
-.experiment-improvement-comparison .experiment-improved-algorithm { margin-top: 0; }
 .experiment-comparison-readiness { font-size: 14px; color: var(--muted); }
-.experiment-comparison-winners { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.experiment-comparison-winner { min-width: 0; padding: 20px; border: 1px solid #293340; border-radius: 6px; }
-.experiment-comparison-winner h4 { margin: 0; font-size: 15px; font-weight: 600; }
-.experiment-comparison-winner p, .experiment-comparison-winner small { display: block; margin-top: 10px; font-size: 13px; line-height: 1.8; color: var(--muted); overflow-wrap: anywhere; }
 .experiment-metrics { display: grid; gap: 24px; min-width: 0; }
 .experiment-cohort-results { display: grid; gap: 12px; min-width: 0; }
 .experiment-cohort-results h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.6; }
@@ -248,7 +228,6 @@ dialog.experiment-alpha-dialog { width: min(1100px, calc(100% - 32px)); }
 .experiment-bias-comparison .is-even { color: var(--muted); }
 html[data-theme="light"] .experiment-comparison-modes .button[aria-pressed="true"] { color: #a51b36; border-color: #d64c69; background: #fff0f3; }
 html[data-theme="light"] .experiment-improvement-comparison,
-html[data-theme="light"] .experiment-comparison-winner,
 html[data-theme="light"] .experiment-alpha-chart { border-color: #dbe1e7; }
 html[data-theme="light"] .experiment-alpha-chart { background: #fff; }
 html[data-theme="light"] .experiment-alpha-dialog { color: #1e2732; background: #fff; }
@@ -259,9 +238,6 @@ html[data-theme="light"] .experiment-best-badge { color: #16713d; }
   .experiment-comparison-modes { grid-template-columns: 1fr; }
   .experiment-alpha-charts { grid-template-columns: 1fr; }
 }
-@media (max-width: 560px) {
-  .experiment-comparison-winners { grid-template-columns: 1fr; }
-}
 .experiment-results-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; }
 .experiment-results-toolbar label { display: grid; width: min(100%, 460px); gap: 8px; min-width: 0; font-size: 14px; }
 .experiment-results-toolbar select { width: 100%; max-width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid #293340; border-radius: 6px; background: #101923; color: inherit; }
@@ -271,6 +247,8 @@ html[data-theme="light"] .experiment-best-badge { color: #16713d; }
 .experiment-results-error { color: #fa8798; font-size: 14px; line-height: 1.8; }
 .experiment-result-scope p { font-size: 14px; line-height: 1.8; }
 .experiment-result-scope p + p { margin-top: 8px; color: var(--muted); }
+.experiment-result-scope .experiment-test-evaluation-source { color: inherit; }
+.experiment-result-scope code { overflow-wrap: anywhere; }
 .experiment-result-scope .experiment-split-summary dd { font-size: 20px; overflow-wrap: anywhere; }
 .experiment-result-table-wrap { overflow-x: auto; }
 .experiment-baseline-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
@@ -302,23 +280,27 @@ html[data-theme="light"] .experiment-chart { border-color: #dbe1e7; background: 
 @media (max-width: 560px) {
   .experiment-chart { padding: 16px; }
 }
-.experiment-result-table { width: 100%; min-width: 650px; border-collapse: collapse; text-align: left; font-size: 13px; }
-.experiment-result-table.has-bias-comparison { min-width: 850px; }
-.experiment-result-table.has-reference-comparisons { width: 100%; min-width: 1000px; table-layout: fixed; }
+.experiment-result-table { width: 100%; min-width: 900px; border-collapse: collapse; text-align: left; font-size: 13px; }
+.experiment-result-table.has-bias-comparison { min-width: 1100px; }
+.experiment-result-table.has-reference-comparisons { width: 100%; min-width: 1420px; table-layout: fixed; }
 .experiment-result-table.has-reference-comparisons thead th:first-child,
-.experiment-result-table.has-reference-comparisons tbody th { width: 30%; min-width: 0; overflow-wrap: break-word; }
+.experiment-result-table.has-reference-comparisons tbody th { width: 24%; min-width: 0; overflow-wrap: break-word; }
 .experiment-result-table.has-reference-comparisons thead th:nth-child(2),
 .experiment-result-table.has-reference-comparisons thead th:nth-child(3),
 .experiment-result-table.has-reference-comparisons thead th:nth-child(4),
 .experiment-result-table.has-reference-comparisons thead th:nth-child(5),
+.experiment-result-table.has-reference-comparisons thead th:nth-child(6),
+.experiment-result-table.has-reference-comparisons thead th:nth-child(7),
 .experiment-result-table.has-reference-comparisons tbody td:nth-child(2),
 .experiment-result-table.has-reference-comparisons tbody td:nth-child(3),
 .experiment-result-table.has-reference-comparisons tbody td:nth-child(4),
-.experiment-result-table.has-reference-comparisons tbody td:nth-child(5) { width: 10.5%; }
-.experiment-result-table.has-reference-comparisons thead th:nth-child(6),
-.experiment-result-table.has-reference-comparisons thead th:nth-child(7),
+.experiment-result-table.has-reference-comparisons tbody td:nth-child(5),
 .experiment-result-table.has-reference-comparisons tbody td:nth-child(6),
-.experiment-result-table.has-reference-comparisons tbody td:nth-child(7) { width: 14%; }
+.experiment-result-table.has-reference-comparisons tbody td:nth-child(7) { width: 8%; }
+.experiment-result-table.has-reference-comparisons thead th:nth-child(8),
+.experiment-result-table.has-reference-comparisons thead th:nth-child(9),
+.experiment-result-table.has-reference-comparisons tbody td:nth-child(8),
+.experiment-result-table.has-reference-comparisons tbody td:nth-child(9) { width: 14%; }
 .experiment-result-table.has-reference-comparisons th,
 .experiment-result-table.has-reference-comparisons td { padding-inline: 8px; }
 .experiment-result-table.has-reference-comparisons thead th { word-break: normal; overflow-wrap: normal; }

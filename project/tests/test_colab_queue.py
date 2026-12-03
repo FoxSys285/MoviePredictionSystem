@@ -36,6 +36,8 @@ class ColabQueueTests(unittest.TestCase):
         metric = {"rmse": 0.9, "mae": 0.7}
         score = {"validation": {algorithms[0]: metric}, "test": {algorithms[0]: metric},
                  "best_parameters": {algorithms[0]: {"seed": kwargs["seed"]}}}
+        if kwargs.get("improvement_method"):
+            score["improvement_options"] = {algorithms[0]: [{"id": kwargs["improvement_method"]}]}
         queue.persist(folder / "result.json", {"id": rid, "scope": self.scope,
                       "variants": {kwargs["variant"]: score}})
         return rid
@@ -48,7 +50,8 @@ class ColabQueueTests(unittest.TestCase):
 
     def test_baselines_precede_all_improvements_and_reuse_exact_splits(self):
         state = self.run_queue()
-        self.assertEqual([(v, a) for v, a, _ in self.calls], list(queue.PLAN))
+        self.assertEqual([(v, a, k.get("improvement_method")) for v, a, k in self.calls],
+                         list(queue.PLAN))
         self.assertEqual(state["status"], "completed")
         canonical = state["stages"][0]["run_id"]
         for index, (_, _, kwargs) in enumerate(self.calls):
@@ -59,11 +62,11 @@ class ColabQueueTests(unittest.TestCase):
         folder = self.artifacts / "colab-queues/full-25m"
         baseline = queue.read_json(folder / "baseline-results.json")
         self.assertEqual(baseline["status"], "completed")
-        self.assertEqual([s["algorithm"] for s in baseline["stages"]], list(queue.ALGORITHMS))
+        self.assertEqual([s["algorithm"] for s in baseline["stages"]], list(queue.ALGORITHM_IDS))
         import csv
         with (folder / "metrics.csv").open(encoding="utf-8-sig", newline="") as stream:
             rows = list(csv.DictReader(stream))
-        self.assertEqual(len(rows), 16)
+        self.assertEqual(len(rows), 12)
         self.assertEqual({row["split"] for row in rows}, {"validation", "test"})
         self.assertFalse(state["auto_shutdown"])
 
@@ -85,14 +88,15 @@ class ColabQueueTests(unittest.TestCase):
             self.run_queue(interrupt)
         self.calls.clear()
 
-    def test_resume_only_runs_exactly_five_remaining_stages(self):
+    def test_resume_only_runs_exactly_three_remaining_stages(self):
         self.interrupted_after_three()
         with patch.object(queue, "run_colab", side_effect=self.fake_run), (
             redirect_stdout(io.StringIO())
         ):
             state = queue.run_queue(self.root / "dataset", self.artifacts, "full-25m",
                                     resume_only=True)
-        self.assertEqual([(v, a) for v, a, _ in self.calls], list(queue.PLAN)[3:])
+        self.assertEqual([(v, a, k.get("improvement_method")) for v, a, k in self.calls],
+                         list(queue.PLAN)[3:])
         self.assertEqual(state["status"], "completed")
 
     def test_resume_only_refuses_missing_queue_without_starting_anything(self):
@@ -145,7 +149,7 @@ class ColabQueueTests(unittest.TestCase):
             return self.fake_run(dataset, artifacts, algorithms, **kwargs)
 
         state = self.run_queue(fail_xgboost)
-        self.assertEqual(len(self.calls), 8)
+        self.assertEqual(len(self.calls), 6)
         self.assertEqual(state["status"], "completed_with_errors")
         self.assertEqual(state["stages"][0]["status"], "completed")
         self.assertEqual(state["stages"][1]["status"], "failed")

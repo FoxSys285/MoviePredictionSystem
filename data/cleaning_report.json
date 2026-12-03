@@ -1,24 +1,24 @@
 {
   "status": "complete",
-  "created_at": "2026-10-24T04:13:52.976148+00:00",
-  "source_directory": "D:\\HUIT\\Học máy\\Movie Rating Prediction\\dataset",
-  "output_directory": "D:\\HUIT\\Học máy\\Movie Rating Prediction\\dataset_cleaned",
+  "created_at": "2026-12-03T12:36:39.881158+00:00",
+  "source_directory": "E:\\.HUIT\\Học máy\\MoviePredictionSystem\\dataset_cleaned",
+  "output_directory": "E:\\.HUIT\\Học máy\\MoviePredictionSystem\\data_recleaned",
   "source_files": {
     "movies.csv": {
-      "bytes": 3038099,
-      "sha256": "c50dea6973e619f9bc1decd4afa3e35358b83a5fb663dac0ec82252a011d023d"
+      "bytes": 2975469,
+      "sha256": "c44e3d6aac21cfd996391a969c359b454d6cf8038350e4100f44ce1669357624"
     },
     "ratings.csv": {
-      "bytes": 678260987,
-      "sha256": "9c85525758597dca76e8d98cebb9c13e018c2317b09a0878b6d383179526e385"
+      "bytes": 653260891,
+      "sha256": "ed15a641f9b057dfddaefdfa828295af6a4866087dc974b17d1e7f3f3c948c19"
     },
     "tags.csv": {
-      "bytes": 38810332,
-      "sha256": "84793c391a8e2a8b93190b5e780f781563a184c413d02ff2104cc2f442e2830a"
+      "bytes": 37715437,
+      "sha256": "5e3b85c21cc98b297b42cf18398a6359fb199100999de4674f980140a7fc1b8f"
     },
     "links.csv": {
-      "bytes": 1368578,
-      "sha256": "dd07bbd9aa8e76d263d8323ddd18ec87b6e00a79a68a5896afe9a737af22322b"
+      "bytes": 1306154,
+      "sha256": "8ea3d144a9d4cee390775653a00af4d6a462c84b84afe3a96b74b29f3b33c2e8"
     }
   },
   "files": {
@@ -28,7 +28,7 @@
       "removed_invalid_rows": 0,
       "removed_orphan_rows": 0,
       "removed_duplicate_rows": 0,
-      "normalized_text_rows": 205,
+      "normalized_text_rows": 0,
       "movies_without_year": 412,
       "movies_without_genres": 5062,
       "bytes": 2975469,
@@ -60,14 +60,14 @@
       "sha256": "ed15a641f9b057dfddaefdfa828295af6a4866087dc974b17d1e7f3f3c948c19"
     },
     "tags.csv": {
-      "input_rows": 1093360,
+      "input_rows": 1093332,
       "output_rows": 1093332,
-      "removed_invalid_rows": 26,
+      "removed_invalid_rows": 0,
       "removed_orphan_rows": 0,
-      "removed_duplicate_rows": 2,
-      "normalized_text_rows": 274474,
-      "empty_tag_rows": 9,
-      "placeholder_tag_rows": 17,
+      "removed_duplicate_rows": 0,
+      "normalized_text_rows": 0,
+      "empty_tag_rows": 0,
+      "placeholder_tag_rows": 0,
       "bytes": 37715437,
       "sha256": "5e3b85c21cc98b297b42cf18398a6359fb199100999de4674f980140a7fc1b8f"
     },
@@ -104,5 +104,5 @@
     "Retain unrated movies; do not impute ratings or remove statistical outliers."
   ],
   "original_files_unchanged": true,
-  "total_removed_rows": 28
+  "total_removed_rows": 0
 }

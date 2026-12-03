@@ -29,22 +29,15 @@ def _torch_threads(count):
 
 
 class _RatingNetwork(nn.Module):
-    def __init__(self, users, items, factors, hidden_size, dropout, *, product=False, deep=False):
+    def __init__(self, users, items, factors, hidden_size, dropout):
         super().__init__()
-        self.product = product
         self.users = nn.Embedding(users, factors)
         self.items = nn.Embedding(items, factors)
         self.user_bias = nn.Embedding(users, 1)
         self.item_bias = nn.Embedding(items, 1)
-        layers = [nn.Linear((3 if product else 2) * factors, hidden_size), nn.ReLU()]
+        layers = [nn.Linear(2 * factors, hidden_size), nn.ReLU()]
         if dropout:
             layers.append(nn.Dropout(dropout))
-        if deep:
-            reduced = max(4, hidden_size // 2)
-            layers += [nn.Linear(hidden_size, reduced), nn.ReLU()]
-            if dropout:
-                layers.append(nn.Dropout(dropout))
-            hidden_size = reduced
         layers.append(nn.Linear(hidden_size, 1))
         self.mlp = nn.Sequential(*layers)
         nn.init.normal_(self.users.weight, std=0.05)
@@ -56,8 +49,7 @@ class _RatingNetwork(nn.Module):
 
     def interaction(self, users, items):
         u, i = self.users(users), self.items(items)
-        pieces = [u, i, u * i] if self.product else [u, i]
-        return self.mlp(torch.cat(pieces, dim=1)).squeeze(-1)
+        return self.mlp(torch.cat((u, i), dim=1)).squeeze(-1)
 
     def forward(self, users, items):
         return (self.user_bias(users).squeeze(-1) + self.item_bias(items).squeeze(-1)
@@ -69,8 +61,6 @@ class NCFBaseline(MovieAlgorithm):
 
     supports_early_stopping = True
     iteration_parameter = "epochs"
-    product = False
-    deep = False
     defaults = {
         "factors": 32, "hidden_size": 64, "epochs": 15, "batch_size": 2048,
         "eval_batch_size": 65536, "learning_rate": 0.003, "regularization": 0.00001,
@@ -127,7 +117,7 @@ class NCFBaseline(MovieAlgorithm):
                 torch.cuda.manual_seed(options["seed"])
             self.network_ = _RatingNetwork(
                 len(self.index_.user_ids_), len(self.index_.movie_ids_), options["factors"],
-                options["hidden_size"], options["dropout"], product=self.product, deep=self.deep,
+                options["hidden_size"], options["dropout"],
             ).to(self.device_)
             bu, bi = fit_biases(
                 users, items, values, self.index_.mean_, len(self.index_.user_ids_),
@@ -141,12 +131,6 @@ class NCFBaseline(MovieAlgorithm):
             self._train(users, items, values, optimizer, validation)
         self.network_.eval()
         return self
-
-    def _forward_batch(self, u, i):
-        return self.network_(u, i)
-
-    def _interaction_batch(self, ut, it):
-        return self.network_.interaction(ut, it)
 
     def _train(self, users, items, values, optimizer, validation):
         options = self.options_
@@ -186,7 +170,7 @@ class NCFBaseline(MovieAlgorithm):
                 i = i_epoch[start:stop]
                 target = t_epoch[start:stop]
                 optimizer.zero_grad(set_to_none=True)
-                loss = (self._forward_batch(u, i) - target).square().mean()
+                loss = (self.network_(u, i) - target).square().mean()
                 if not accum_on_device and not torch.isfinite(loss):
                     raise ValueError("NCF loss is nonfinite; reduce learning_rate.")
                 loss.backward()
@@ -234,7 +218,7 @@ class NCFBaseline(MovieAlgorithm):
                 it = torch.from_numpy(np.maximum(i, 0)).to(self.device_)
                 ub = self.network_.user_bias(ut).squeeze(-1).cpu().numpy()
                 ib = self.network_.item_bias(it).squeeze(-1).cpu().numpy()
-                interaction = self._interaction_batch(ut, it).cpu().numpy()
+                interaction = self.network_.interaction(ut, it).cpu().numpy()
                 output[start:stop] = (self.index_.mean_ + ub * known_u + ib * known_i
                                       + interaction * (known_u & known_i))
         return np.clip(output, 0.5, 5.0)

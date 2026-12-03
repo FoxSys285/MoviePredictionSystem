@@ -9,8 +9,8 @@ from movie_rating.data.clean import clean_dataset
 def main():
     workspace = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description="Create a cleaned copy of MovieLens CSV files")
-    parser.add_argument("--source", type=Path, default=workspace / "dataset")
-    parser.add_argument("--output", type=Path, default=workspace / "dataset_cleaned")
+    parser.add_argument("--source", type=Path, default=workspace / "data")
+    parser.add_argument("--output", type=Path, default=workspace / "data_recleaned")
     parser.add_argument("--chunksize", type=int, default=500_000)
     args = parser.parse_args()
     try:

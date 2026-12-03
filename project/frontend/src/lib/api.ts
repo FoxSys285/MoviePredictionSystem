@@ -11,10 +11,13 @@ export class ApiError extends Error {
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
+    const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
     response = await fetch(`${API_ROOT}${path}`, {
       credentials: "include",
       ...init,
-      headers: { "Content-Type": "application/json", ...init?.headers },
+      headers: isFormData
+        ? init?.headers
+        : { "Content-Type": "application/json", ...init?.headers },
     });
   } catch {
     throw new Error("Chưa kết nối được máy chủ. Vui lòng thử lại sau.");

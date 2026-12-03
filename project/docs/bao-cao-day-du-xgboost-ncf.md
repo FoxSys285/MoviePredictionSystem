@@ -1,5 +1,7 @@
 # BÁO CÁO CHUYÊN ĐỀ: CẢI TIẾN THUẬT TOÁN XGBOOST VÀ NEURAL COLLABORATIVE FILTERING (NCF) TRONG BÀI TOÁN DỰ ĐOÁN ĐIỂM ĐÁNH GIÁ PHIM
 
+> Báo cáo lưu trữ từ cấu hình thực nghiệm trước đây. Cấu hình hiện tại có hai phương án cải tiến SVD++ và SVD++ + Genre Embeddings.
+
 ## Tóm tắt
 
 Báo cáo này trình bày toàn bộ cơ sở lý thuyết, quy trình chẩn đoán mô hình cơ sở, cơ sở bài báo khoa học hình thành ý tưởng, thiết kế toán học, đối chiếu mã nguồn và kết quả thực nghiệm đối chứng trước–sau cải tiến cho hai thuật toán **XGBoost** và **Neural Collaborative Filtering (NCF)** trong hệ thống **MoviePredictionSystem**. Thực nghiệm chính được thực hiện trên tập mẫu **250k** trích từ **MovieLens 25M** theo giao thức chia theo thời gian từng người dùng (`per_user_temporal` 70/15/15, `--refit-85`, `seed = 42`, môi trường CPU), giữ nguyên ngân sách dò siêu tham số công bằng giữa mô hình cơ sở và các phương án cải tiến.

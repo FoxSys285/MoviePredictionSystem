@@ -18,7 +18,6 @@ class XGBoostBaseline(MovieAlgorithm):
 
     supports_early_stopping = True
     iteration_parameter = "n_estimators"
-    rich_features = False
     defaults = {
         "n_estimators": 150, "max_depth": 6, "learning_rate": 0.05,
         "subsample": 1.0, "colsample_bytree": 1.0, "reg_lambda": 1.0,
@@ -28,13 +27,13 @@ class XGBoostBaseline(MovieAlgorithm):
     }
 
     def fit(self, ratings, movies=None):
-        return self._fit(ratings, movies)
+        return self._fit(ratings)
 
     def fit_with_validation(self, ratings, validation, movies=None):
         validate_ratings(validation)
-        return self._fit(ratings, movies, validation)
+        return self._fit(ratings, validation)
 
-    def _fit(self, ratings, movies, validation=None):
+    def _fit(self, ratings, validation=None):
         import xgboost
         from xgboost import XGBRegressor
         from xgboost.callback import EarlyStopping
@@ -60,8 +59,7 @@ class XGBoostBaseline(MovieAlgorithm):
         self.emit_progress(f"XGBoost training on {self.device_}.")
         if validation is not None:
             positive_integer("validation_n_estimators", options["validation_n_estimators"])
-        self.features_ = TabularFeatures(
-            rich=self.rich_features, smoothing=options["smoothing"]).fit(ratings, movies)
+        self.features_ = TabularFeatures(smoothing=options["smoothing"]).fit(ratings)
         model_params = {key: value for key, value in options.items()
                         if key not in {"seed", "smoothing", "patience",
                                        "validation_n_estimators"}}

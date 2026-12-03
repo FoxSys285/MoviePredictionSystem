@@ -1,8 +1,10 @@
 """Persisted experiment jobs, subprocess launch, and incremental event logs."""
 
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -13,17 +15,15 @@ from uuid import uuid4
 
 import psutil
 
-from movie_rating.experiments.data import SPLIT_STRATEGIES
+from movie_rating.experiments import (
+    ALGORITHM_IDS,
+    SPLIT_STRATEGY,
+    SVD_METHOD_NAMES,
+    resolve_improvement_method,
+)
 
-ALGORITHM_IDS = ("linear", "xgboost", "svd", "ncf")
 BASELINE_NAMES = {
     "linear": "Linear Regression",
-    "xgboost": "XGBoost",
-    "svd": "SVD",
-    "ncf": "NCF",
-}
-IMPROVED_NAMES = {
-    "linear": "Linear",
     "xgboost": "XGBoost",
     "svd": "SVD",
     "ncf": "NCF",
@@ -38,26 +38,35 @@ def valid_run_id(value):
     return bool(re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value))
 
 
-def experiment_run_name(variant, algorithms, sample_size, split_strategy):
+def _upload_fingerprint(source):
+    """Hash a seekable uploaded file without keeping its contents in memory."""
+    source.seek(0)
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := source.read(1024 * 1024):
+        digest.update(chunk)
+        size += len(chunk)
+    source.seek(0)
+    if size == 0:
+        raise ValueError("CSV Test độc lập không được để trống.")
+    return digest.hexdigest(), size
+
+
+def experiment_run_name(variant, algorithms, sample_size, improvement_method=None):
     """Build a readable display name while keeping run IDs safe for filesystem paths."""
     if variant not in {"baseline", "improved"} or sample_size not in {"250k", "all"}:
         return None
-    if variant == "improved" and len(algorithms) != 1:
-        return None
-
     sample_name = "25m" if sample_size == "all" else "250k"
-    split_name = "Moc" if split_strategy == "global_temporal" else "User"
     vietnam_time = datetime.now(UTC).astimezone(timezone(timedelta(hours=7)))
     timestamp = vietnam_time.strftime("%d%m%y%H%M%S")
 
     if variant == "baseline":
-        model_names = "+".join(BASELINE_NAMES[name] for name in algorithms)
-        prefix = model_names
+        prefix = "+".join(BASELINE_NAMES[name] for name in algorithms)
     else:
-        # The improved-model view selects one algorithm at a time.
-        prefix = f"Improved_{IMPROVED_NAMES[algorithms[0]]}"
+        method = resolve_improvement_method(variant, improvement_method)
+        prefix = f"Improved_{SVD_METHOD_NAMES[method]}"
 
-    return f"{prefix}_{sample_name}_{split_name}_{timestamp}"
+    return f"{prefix}_{sample_name}_User_{timestamp}"
 
 
 def write_json(path, value):
@@ -178,8 +187,7 @@ class ExperimentJobs:
                 continue
         return jobs
 
-    def cached_preparation(self, max_users, seed, sample_size=None,
-                           split_strategy="per_user_temporal"):
+    def cached_preparation(self, max_users, seed, sample_size=None):
         for job in self.list_jobs():
             folder = self.root / job["id"]
             manifest = folder / "provenance.json"
@@ -193,7 +201,7 @@ class ExperimentJobs:
                 else data.get("sample_size") is None and data.get("requested_users") == max_users
             )
             if (not requested_scope_matches or data.get("seed") != seed
-                    or data.get("split_strategy", "per_user_temporal") != split_strategy
+                    or data.get("split_strategy", SPLIT_STRATEGY) != SPLIT_STRATEGY
                     or source != self.settings.dataset_dir.resolve()):
                 continue
             unchanged = all(
@@ -208,16 +216,26 @@ class ExperimentJobs:
         return None
 
     def start(self, *, variant, algorithms, max_users=1000, sample_size=None, seed=42,
-              refit_85=False, split_strategy="per_user_temporal"):
+              refit_85=False, improvement_method=None, external_test_file=None,
+              external_test_filename=None):
         """Allow one active worker per variant and reuse identical active requests."""
         if (variant not in {"baseline", "improved"} or not algorithms
                 or len(algorithms) != len(set(algorithms)) or set(algorithms) - set(ALGORITHM_IDS)):
             raise ValueError("Chọn phiên bản và ít nhất một thuật toán hợp lệ.")
-        if split_strategy not in SPLIT_STRATEGIES:
-            raise ValueError("Unknown temporal split strategy.")
-        if variant == "improved" and "svd" in algorithms and split_strategy != "per_user_temporal":
-            raise ValueError(
-                "Improved SVD uses the per_user_temporal 70/15/15 split strategy.")
+        if variant == "improved" and set(algorithms) != {"svd"}:
+            raise ValueError("Chỉ hỗ trợ cải tiến SVD++ và SVD++ + Genre Embeddings.")
+        if external_test_file is not None and variant != "baseline":
+            raise ValueError("CSV Test độc lập chỉ hỗ trợ thí nghiệm thuật toán cơ sở.")
+        test_data_source = "independent_csv" if external_test_file is not None else "original_split"
+        external_test_sha256, external_test_bytes = (
+            _upload_fingerprint(external_test_file) if external_test_file is not None
+            else (None, None)
+        )
+        filename = (str(external_test_filename or "independent-test.csv")
+                    .replace("\\", "/").split("/")[-1])
+        if external_test_file is not None and not filename.lower().endswith(".csv"):
+            raise ValueError("Tải lên file CSV cho Test độc lập.")
+        improvement_method = resolve_improvement_method(variant, improvement_method)
         algorithms = [name for name in ALGORITHM_IDS if name in algorithms]
         with self.lock:
             for active in self.list_jobs():
@@ -230,36 +248,55 @@ class ExperimentJobs:
                         and (sample_size is not None or active.get("max_users") == max_users)
                         and active.get("seed") == seed
                         and active.get("refit_85", False) == refit_85
-                        and active.get("split_strategy", "per_user_temporal") == split_strategy):
+                        and active.get("improvement_method") == improvement_method
+                        and active.get("test_data_source", "original_split") == test_data_source
+                        and active.get("external_test_sha256") == external_test_sha256
+                        and active.get("split_strategy", SPLIT_STRATEGY) == SPLIT_STRATEGY):
                     return active
                 raise RuntimeError("Mục này đang có thực nghiệm chạy. Vui lòng chờ hoàn tất.")
             for name in ("ratings.csv", "movies.csv"):
                 if not (self.settings.dataset_dir / name).is_file():
                     raise FileNotFoundError(
                         "Chưa có ratings.csv và movies.csv để chạy thực nghiệm.")
-            prepared = self.cached_preparation(max_users, seed, sample_size, split_strategy)
+            prepared = self.cached_preparation(max_users, seed, sample_size)
             run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S-") + uuid4().hex[:8]
             folder = self.root / run_id
             folder.mkdir(parents=True, exist_ok=False)
+            run_name = (experiment_run_name(variant, algorithms, sample_size, improvement_method)
+                        or run_id)
+            if test_data_source == "independent_csv":
+                run_name += "_IndependentTest"
             job = {"id": run_id, "variant": variant, "algorithms": algorithms,
-                   "name": experiment_run_name(variant, algorithms, sample_size, split_strategy)
-                   or run_id,
+                   "name": run_name,
                    "max_users": max_users if sample_size is None else None,
                    "sample_size": sample_size, "seed": seed, "refit_85": refit_85,
-                   "split_strategy": split_strategy,
+                   "test_data_source": test_data_source,
+                   "split_strategy": SPLIT_STRATEGY,
                    "status": "queued", "stage": "queued", "progress": 0,
                    "created_at": utc_now(), "message": "Đang khởi động thực nghiệm."}
+            if external_test_file is not None:
+                job.update(external_test_filename=filename,
+                           external_test_sha256=external_test_sha256,
+                           external_test_bytes=external_test_bytes)
+                target = folder / "independent-test-upload.csv"
+                with target.open("xb") as destination:
+                    shutil.copyfileobj(external_test_file, destination, length=1024 * 1024)
+                external_test_file.seek(0)
+            if improvement_method is not None:
+                job["improvement_method"] = improvement_method
             write_json(folder / "job.json", job)
             append_event(folder, "queued", job["message"])
             command = [sys.executable, "-B", "-X", "utf8", "-m",
                        "movie_rating.experiments.run", "--variant", variant,
-                       "--seed", str(seed), "--split-strategy", split_strategy,
+                       "--seed", str(seed),
                        "--run-id", run_id, "--queued"]
             if sample_size is None:
                 command += ["--max-users", str(max_users)]
             else:
                 command += ["--sample-size", sample_size]
             command += ["--algorithms", *algorithms]
+            if improvement_method is not None:
+                command += ["--improvement-method", improvement_method]
             if refit_85:
                 command.append("--refit-85")
             if prepared:

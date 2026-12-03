@@ -2,15 +2,24 @@ import { useEffect, useRef, useState } from "react";
 import { Clock3, Download, Play } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, apiResourceUrl, ApiError } from "../lib/api";
+import {
+  currentExperimentJob, EXPERIMENT_SPLIT_LABEL, SVD_METHOD_NAMES, type SvdMethod,
+} from "../lib/experiment-comparison";
 import { usePreferences } from "../lib/preferences";
 
 type Variant = "baseline" | "improved";
 type SampleSize = "250k" | "all";
-type SplitStrategy = "per_user_temporal" | "global_temporal";
+type TestDataSource = "original_split" | "independent_csv";
 type Job = {
   id: string; name?: string; variant: string; status: "queued" | "running" | "completed" | "failed";
   progress: number; stage: string; message: string; created_at: string; completed_at?: string;
-  algorithms?: string[]; split_strategy?: SplitStrategy;
+  algorithms?: string[];
+  improvement_method?: SvdMethod;
+  current_variant?: Variant;
+  sample_size?: SampleSize | null;
+  test_data_source?: TestDataSource;
+  split_strategy?: string;
+  scope?: { split_strategy?: string };
 };
 type LogEvent = { time: string; stage: string; message: string; cursor: number };
 type Logs = { entries: LogEvent[]; next_cursor: number; has_more: boolean; reset: boolean };
@@ -35,22 +44,17 @@ function remember(variant: Variant, id: string) {
 function savedRefit85() {
   try { return localStorage.getItem("movie-experiment-refit-85") !== "false"; } catch { return true; }
 }
-function savedSplitStrategy(): SplitStrategy {
-  try {
-    return localStorage.getItem("movie-experiment-split-strategy") === "global_temporal"
-      ? "global_temporal" : "per_user_temporal";
-  } catch { return "per_user_temporal"; }
-}
 function duration(milliseconds: number) {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map((value) => String(value).padStart(2, "0")).join(":");
 }
 
-export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange, disabledReason,
-  forcePerUserTemporal = false }: {
-  variant: Variant; sampleSize: SampleSize; algorithms: string[]; onBusyChange: (variant: Variant, busy: boolean) => void;
-  disabledReason?: string; forcePerUserTemporal?: boolean;
+export function ExperimentRunner({ variant, sampleSize, algorithms, improvementMethod,
+  testDataSource = "original_split", testFile, onBusyChange }: {
+  variant: Variant; sampleSize: SampleSize; algorithms: string[];
+  improvementMethod?: SvdMethod; testDataSource?: TestDataSource; testFile: File | null;
+  onBusyChange: (variant: Variant, busy: boolean) => void;
 }) {
   const { t, language } = usePreferences();
   const [params, setParams] = useSearchParams();
@@ -60,8 +64,6 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [refit85, setRefit85] = useState(savedRefit85);
-  const [splitStrategy, setSplitStrategy] = useState<SplitStrategy>(savedSplitStrategy);
-  const effectiveSplitStrategy: SplitStrategy = forcePerUserTemporal ? "per_user_temporal" : splitStrategy;
   const [now, setNow] = useState(Date.now());
   const logElement = useRef<HTMLDivElement>(null);
   const followLog = useRef(true);
@@ -102,8 +104,10 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
       try {
         const data = await api<{ job: Job }>(`/experiments/runs/${runId}`, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        if (data.job.variant !== variant && data.job.variant !== "both") {
+        if (!currentExperimentJob(data.job)
+          || (data.job.variant !== variant && data.job.variant !== "both")) {
           setRunId("");
+          setJob(null);
           remember(variant, "");
           return;
         }
@@ -137,20 +141,30 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
   }, [logs]);
 
   async function start() {
-    if (!algorithms.length || busy || disabledReason) return;
+    if (!algorithms.length || busy || (testDataSource === "independent_csv" && !testFile)) return;
     setSubmitting(true);
     setError("");
     try {
-      const data = await api<Job>("/experiments/runs", {
-        method: "POST", body: JSON.stringify({ variant, algorithms, sample_size: sampleSize, seed: 42,
-          refit_85: refit85, split_strategy: effectiveSplitStrategy }),
+      const independentCsvTest = variant === "baseline" && testDataSource === "independent_csv";
+      const body = independentCsvTest ? (() => {
+        const form = new FormData();
+        algorithms.forEach((algorithm) => form.append("algorithms", algorithm));
+        form.append("sample_size", sampleSize);
+        form.append("seed", "42");
+        form.append("refit_85", String(refit85));
+        form.append("test_file", testFile!);
+        return form;
+      })() : JSON.stringify({ variant, algorithms, sample_size: sampleSize, seed: 42,
+        refit_85: refit85, improvement_method: improvementMethod });
+      const data = await api<Job>(independentCsvTest ? "/experiments/runs/independent-test" : "/experiments/runs", {
+        method: "POST", body,
       });
       // A navigation can unmount this pane while the server starts its worker.
       remember(variant, data.id);
       if (!mounted.current) return;
       setJob(data);
       setRunId(data.id);
-      setParams({ section: variant, run: data.id, split_strategy: effectiveSplitStrategy }, { replace: true });
+      setParams({ section: variant, run: data.id }, { replace: true });
       setNow(Date.now());
     } catch (cause) {
       if (mounted.current) setError((cause as Error).message);
@@ -160,22 +174,19 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
   }
 
   const [phase, algorithm] = job?.stage.split(":") || [];
+  const runMethod = job?.improvement_method ? SVD_METHOD_NAMES[job.improvement_method] : undefined;
+  const algorithmName = algorithm === "svd" && (job?.current_variant || job?.variant) === "improved" && runMethod
+    ? runMethod : names[algorithm] || algorithm;
   const progress = Math.max(0, Math.min(100, job?.progress || 0));
   const elapsed = job ? (job.completed_at ? Date.parse(job.completed_at) : now) - Date.parse(job.created_at) : 0;
   const clock = (value: string) => new Date(value).toLocaleTimeString(language === "vi" ? "vi-VN" : "en-US");
 
   return <section className="experiment-runner" aria-label={t("Chạy thực nghiệm")}>
     <div className="experiment-run-settings">
-      <label>{t("Cách chia dữ liệu")}
-        <select value={effectiveSplitStrategy} disabled={busy || forcePerUserTemporal} onChange={(event) => {
-          const value = event.target.value as SplitStrategy;
-          setSplitStrategy(value);
-          try { localStorage.setItem("movie-experiment-split-strategy", value); } catch { /* Settings remain usable without storage. */ }
-        }}>
-          <option value="per_user_temporal">{t("Theo từng user · 70/15/15")}</option>
-          <option value="global_temporal">{t("Mốc thời gian chung · 3 cửa sổ Validation")}</option>
-        </select>
-      </label>
+      <dl className="experiment-fixed-field">
+        <dt>{t("Cách chia dữ liệu")}</dt>
+        <dd>{t(EXPERIMENT_SPLIT_LABEL)}</dd>
+      </dl>
       <label className="experiment-refit-option">
         <input type="checkbox" checked={refit85} disabled={busy}
           onChange={(event) => {
@@ -186,18 +197,23 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
       </label>
     </div>
     <div className="experiment-run-actions">
-      <button type="button" className="button button-primary" disabled={busy || !algorithms.length || Boolean(disabledReason)} onClick={() => void start()}>
+      <button type="button" className="button button-primary"
+        disabled={busy || !algorithms.length
+          || (variant === "baseline" && testDataSource === "independent_csv" && !testFile)}
+        onClick={() => void start()}>
         <Play size={17} aria-hidden="true" />{t(busy ? "Đang chạy thực nghiệm" : "Chạy thực nghiệm")}
       </button>
-      {!busy && (disabledReason ? <span>{t(disabledReason)}</span>
-        : !algorithms.length && <span>{t("Chọn ít nhất một thuật toán để thực nghiệm.")}</span>)}
+      {!busy && !algorithms.length && <span>{t("Chọn ít nhất một thuật toán để thực nghiệm.")}</span>}
+      {!busy && variant === "baseline" && testDataSource === "independent_csv" && !testFile
+        && <span>{t("Chọn file CSV Test độc lập trước khi chạy.")}</span>}
     </div>
     {error && <p role="alert" className="experiment-results-error">{t(error)}</p>}
     {(job || submitting || restoring) && <div className="experiment-run-monitor">
       <div className="experiment-run-status">
         <div>
-          <strong role="status">{t(job ? phases[phase] || phase : "Đang khởi động thực nghiệm")}{algorithm ? ` · ${names[algorithm] || algorithm}` : ""}</strong>
-          {job && <small>{job.name || job.id} · {(job.algorithms || []).map((id) => names[id] || id).join(", ")}</small>}
+          <strong role="status">{t(job ? phases[phase] || phase : "Đang khởi động thực nghiệm")}{algorithmName ? ` · ${algorithmName}` : ""}</strong>
+          {job && <small>{job.name || job.id}{!runMethod && job.algorithms?.length
+            ? ` · ${job.algorithms.map((id) => names[id] || id).join(", ")}` : ""}</small>}
         </div>
         <span className="experiment-run-clock"><Clock3 size={17} aria-hidden="true" />
           <span>{t("Thời gian")}</span><output aria-label={t("Thời gian thực nghiệm")}>{duration(elapsed)}</output>
@@ -215,7 +231,7 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, onBusyChange
         </div>) : <p>{t("Đang chờ log từ tiến trình thực nghiệm...")}</p>}
       </div>
       {job?.status === "completed" && <Link className="button button-outline"
-        to={`?section=evaluation&run=${job.id}&split_strategy=${job.split_strategy || effectiveSplitStrategy}`}>
+        to={`?section=evaluation&run=${job.id}&sample_size=${job.sample_size === "all" ? "25m" : "250k"}`}>
         {t("Xem kết quả thực nghiệm")}</Link>}
     </div>}
   </section>;
