@@ -25,6 +25,7 @@ export function ImprovementComparison({ mode, options, baselines, loading, histo
     return {
       key: option.id,
       label: `${option.name}${alpha}${run ? ` · ${run.slice(0, 48)}` : ""}${size}`,
+      trainRmse: option.train_rmse,
       validation: option.validation, test: option.test,
     };
   })];
@@ -40,8 +41,7 @@ export function ImprovementComparison({ mode, options, baselines, loading, histo
     </div>
     {loading ? <p role="status">{t("Đang tải kết quả thực nghiệm...")}</p> : visibleOptions.length > 0
       ? <>
-        <ExperimentMetricsTable key={mode} rows={rows} bestKey={candidates[0].id}
-          labelTitle="Phương án / mô hình cơ sở" showBaselineComparisons showBaselineSummary />
+        <ExperimentMetricsTable key={mode} rows={rows} bestKey={candidates[0].id} />
         {mode === "options" && <>
           {candidates.some((option) => option.factor_curve?.length)
             ? <ExperimentAlphaCharts key="svd-factors" options={candidates} parameter="factors" />

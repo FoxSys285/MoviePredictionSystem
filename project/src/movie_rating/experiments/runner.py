@@ -257,6 +257,23 @@ def _evaluate_models(models, frame, setup):
     return scores, groups
 
 
+def _evaluate_rmse(models, frame, *, batch_size=250_000):
+    """Score fitted models on a large split without materializing all predictions."""
+    scores, by_instance = {}, {}
+    for name, model in models.items():
+        instance = id(model)
+        if instance not in by_instance:
+            squared_error = 0.0
+            for start in range(0, len(frame), batch_size):
+                batch = frame.iloc[start:start + batch_size]
+                actual = batch.rating.to_numpy(dtype=np.float64, copy=False)
+                residual = actual - _predict(model, batch)
+                squared_error += float(np.dot(residual, residual))
+            by_instance[instance] = float(np.sqrt(squared_error / len(frame)))
+        scores[name] = by_instance[instance]
+    return scores
+
+
 def _cv_metrics(search, index):
     metrics = {}
     for metric in SCORING:
@@ -467,6 +484,15 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
     # Score Validation before refitting on its ratings and release the model references.
     _, validation_group_scores = _evaluate_models(validation_models, validation, validation_cohorts)
     del validation_models
+    train_models = {"global_mean": reference, "bias_baseline": bias_reference, **models}
+    if option_key is not None:
+        train_models[option_key] = models["svd"]
+    if report is not None:
+        report("train", f"Scoring Train RMSE on {len(train):,} ratings")
+    train_rmse = _evaluate_rmse(train_models, train)
+    del train_models
+    if improved_option is not None:
+        improved_option["train_rmse"] = train_rmse["svd"]
     if refit_train_validation:
         history = pd.concat([train, validation], ignore_index=True)
         history = history.sort_values(["userId", "timestamp", "movieId"], kind="stable")
@@ -547,6 +573,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         "refit_seconds": refit_seconds,
         "validation": validation_metrics,
         "validation_selection_metrics": validation_metrics,
+        "train_rmse": train_rmse,
         "selected_on_validation": selected,
         "test": test_metrics,
         "cohort_metrics": cohort_metrics,

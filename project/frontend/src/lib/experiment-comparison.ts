@@ -31,6 +31,7 @@ export type ImprovementOptionResult = {
   run_name?: string;
   run_sample_size?: "250k" | "25m" | "legacy";
   included_ratings?: number | null;
+  train_rmse?: number | null;
   validation: ExperimentMetrics;
   test: ExperimentMetrics;
   validation_alpha_curve?: { alpha: number; rmse: number; mae: number }[];

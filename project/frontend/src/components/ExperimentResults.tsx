@@ -59,6 +59,7 @@ const runStatusLabels: Record<Job["status"], string> = {
 type VariantResult = {
   improvement_options?: ImprovementOptionResults;
   cohort_metrics?: { test?: { groups?: { movie_history?: Record<string, CohortMetrics> } } };
+  train_rmse?: Record<string, number>;
   validation: Record<string, Metrics>;
   test: Record<string, Metrics>;
   best_parameters: Record<string, Record<string, unknown>>;
@@ -71,9 +72,11 @@ type ComparisonHistory = {
   options: ImprovementOptionResults;
   algorithm_baselines?: Partial<Record<"svd", {
     validation: Metrics; test: Metrics; included_ratings?: number | null;
+    train_rmse?: number | null;
   }>>;
   baselines: Partial<Record<"global_mean" | "bias_baseline", {
     validation: Metrics; test: Metrics; included_ratings?: number | null;
+    train_rmse?: number | null;
   }>>;
   comparison_scope?: { refit_85: boolean } | null;
 };
@@ -85,6 +88,7 @@ const names: Record<string, string> = {
 const phases: Record<string, string> = {
   data: "Chuẩn bị dữ liệu", search: "GridSearchCV trên Train",
   validation: "Đánh giá Validation", finished: "Đã đánh giá Validation",
+  train: "Đánh giá Train RMSE",
   refit: "Refit Train + Validation", test: "Đánh giá Test", completed: "Đã hoàn tất",
 };
 
@@ -192,20 +196,23 @@ export function ExperimentResults() {
   const rows: ExperimentChartRow[] = ["global_mean", "bias_baseline"].flatMap((key) => {
     const validation = reference?.validation[key];
     const test = reference?.test[key];
-    return validation && test ? [{ key, label: names[key], validation, test }] : [];
+    return validation && test ? [{
+      key, label: names[key], trainRmse: reference?.train_rmse?.[key], validation, test,
+    }] : [];
   });
   for (const algorithm of ["linear", "xgboost", "svd", "ncf"]) {
     const validation = baselineResult?.validation[algorithm];
     const test = baselineResult?.test[algorithm];
     if (validation && test) {
-      rows.push({ key: `baseline-${algorithm}`, label: names[algorithm], validation, test });
+      rows.push({ key: `baseline-${algorithm}`, label: names[algorithm],
+        trainRmse: baselineResult?.train_rmse?.[algorithm], validation, test });
     }
   }
   for (const option of svdOptions) {
     rows.push({
       key: `improved-svd-${option.id}`,
       label: option.alpha == null ? option.name : `${option.name} · alpha=${option.alpha}`,
-      validation: option.validation, test: option.test,
+      trainRmse: option.train_rmse, validation: option.validation, test: option.test,
     });
   }
   const stage = run?.job.stage.split(":") || [];
@@ -214,15 +221,14 @@ export function ExperimentResults() {
     ? SVD_METHOD_NAMES[run.job.improvement_method] : names[stage[1]];
   const genreSvdOption = svdOptions.find((option) => option.id === "svd_plus_plus_genre");
   const genreMovieHistory = improvedResult?.cohort_metrics?.test?.groups?.movie_history;
-  const overviewLabelTitle = baselineResult ? "Mô hình (Cơ sở)" : "Mô hình (Cải tiến)";
   const comparisonBaselines: ExperimentChartRow[] = ["global_mean", "bias_baseline"].flatMap((key) => {
     const metrics = historyComparison?.baselines[key as "global_mean" | "bias_baseline"];
     const label = metrics?.included_ratings
       ? `${names[key]} · ${number(metrics.included_ratings)} ${t("Lượt đánh giá")}` : names[key];
-    return metrics ? [{ key, label, ...metrics }] : [];
+    return metrics ? [{ key, label, trainRmse: metrics.train_rmse, ...metrics }] : [];
   }).concat(Object.entries(historyComparison?.algorithm_baselines || {}).map(([algorithm, metrics]) => ({
     key: `${algorithm}_baseline`, label: `${names[algorithm]} · ${t("Mô hình cơ sở")}`,
-    ...metrics!,
+    trainRmse: metrics!.train_rmse, ...metrics!,
   })));
 
   return <div className="experiment-results">
@@ -315,7 +321,7 @@ export function ExperimentResults() {
         {t("Lượt này chưa có kết quả SVD++ hoặc SVD++ + Genre Embeddings.")}
       </p>}
       {mode === "overview" && rows.length > 0 && <>
-        <ExperimentMetricsTable rows={rows} labelTitle={overviewLabelTitle} showBaselineComparisons />
+        <ExperimentMetricsTable rows={rows} />
         {svdOptions.length > 0 && <>
           {svdOptions.some((option) => option.factor_curve?.length)
             ? <ExperimentAlphaCharts key="svd-factors" options={svdOptions} parameter="factors" />

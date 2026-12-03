@@ -188,7 +188,7 @@ def main():
             search_fraction = 0.75 * fits_completed.get(key, 0) / total_fits.get(key, 1)
             fraction = (offset + {"search": search_fraction, "validation": search_fraction + 0.05,
                                   "finished": 1.0, "refit": 0.95}[phase]) / len(running_algorithms)
-        elif stage == "test":
+        elif stage in {"train", "test"}:
             fraction = 0.98
         progress = (10 + 88 * (variant_index + fraction) / len(variants)
                     if stage != "data" else 2)

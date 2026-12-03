@@ -6,6 +6,7 @@ export type ChartMetricValues = { rmse: number; mae: number; r2?: number | null 
 export type ChartMetricRow = {
   key: string;
   label: string;
+  trainRmse?: number | null;
   validation: ChartMetricValues;
   test: ChartMetricValues;
 };

@@ -81,10 +81,14 @@ def experiment_router(settings):
             validation = (variant.get("validation") or {}).get(model)
             test = (variant.get("test") or {}).get(model)
             if validation and test:
-                return {
+                scores = {
                     "validation": validation, "test": test,
                     "included_ratings": scope.get("included_ratings"),
                 }
+                train_rmse = (variant.get("train_rmse") or {}).get(model)
+                if train_rmse is not None:
+                    scores["train_rmse"] = train_rmse
+                return scores
             return None
 
         for job in jobs.list_jobs(limit=None):
@@ -153,6 +157,8 @@ def experiment_router(settings):
                     "included_ratings": scope.get("included_ratings"),
                     "split_strategy": SPLIT_STRATEGY,
                 }
+                if option.get("train_rmse") is not None:
+                    item["train_rmse"] = option["train_rmse"]
                 for key in ("alpha", "factor_curve", "validation_alpha_curve",
                             "validation_selection", "alpha_selection", "search_seconds",
                             "validation_seconds", "refit_seconds"):
