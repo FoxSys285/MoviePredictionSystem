@@ -20,6 +20,7 @@ export function ImprovementComparison({ mode, options, baselines, loading, histo
       label: SVD_METHOD_NAMES[improvementMethod(option.id) as SvdMethod],
       trainRmse: option.train_rmse,
       learningCurve: option.learning_curve, bestIteration: option.best_iterations,
+      cv: option.cv,
       iterationUnit: "epoch" as const,
       validation: option.validation, test: option.test,
     };

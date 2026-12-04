@@ -149,16 +149,19 @@ class LearningCurveChartTests(unittest.TestCase):
     def test_comparison_api_preserves_improved_and_baseline_histories(self):
         history = [{"epoch": 1, "train_rmse": 0.8, "validation_rmse": 0.9}]
         metrics = {"rmse": 0.9, "mae": 0.7}
+        cv = {"rmse": {"mean": 0.9, "std": 0.0, "folds": [0.9] * 5,
+                       "train_mean": 0.8, "train_std": 0.0, "train_folds": [0.8] * 5}}
         job = {"id": "fixture", "status": "completed", "sample_size": "250k"}
         option = {"id": "svd_aupd", "validation": metrics, "test": metrics,
-                  "learning_curve": history, "best_iterations": 1}
+                  "learning_curve": history, "best_iterations": 1, "cv": cv}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             folder = root / "experiments" / job["id"]
             folder.mkdir(parents=True)
             (folder / "result.json").write_text(json.dumps({"variants": {
                 "baseline": {"validation": {"svd": metrics}, "test": {"svd": metrics},
-                             "learning_curves": {"svd": history}, "best_iterations": {"svd": 1}},
+                             "learning_curves": {"svd": history}, "best_iterations": {"svd": 1},
+                             "cv": {"svd": cv}},
                 "improved": {"improvement_options": {"svd": [option]}},
             }}), encoding="utf-8")
             app = FastAPI()
@@ -170,6 +173,8 @@ class LearningCurveChartTests(unittest.TestCase):
             self.assertEqual(result["options"]["svd"][0]["learning_curve"], history)
             self.assertEqual(result["options"]["svd"][0]["best_iterations"], 1)
             self.assertEqual(result["algorithm_baselines"]["svd"]["learning_curve"], history)
+            self.assertEqual(result["options"]["svd"][0]["cv"], cv)
+            self.assertEqual(result["algorithm_baselines"]["svd"]["cv"], cv)
 
 
 if __name__ == "__main__":

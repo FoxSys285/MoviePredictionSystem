@@ -1,6 +1,7 @@
 import { usePreferences } from "../lib/preferences";
 import { MatplotlibChart, type ChartMetricRow } from "./MatplotlibChart";
 import { ExperimentLearningCurves } from "./ExperimentLearningCurves";
+import { ExperimentFoldCharts } from "./ExperimentFoldCharts";
 
 export type ExperimentChartRow = ChartMetricRow;
 
@@ -28,6 +29,7 @@ export function ExperimentCharts({ rows }: { rows: ExperimentChartRow[] }) {
         </figure>;
       })}
     </div>
+    <ExperimentFoldCharts rows={rows} />
     <ExperimentLearningCurves rows={rows} />
   </>;
 }

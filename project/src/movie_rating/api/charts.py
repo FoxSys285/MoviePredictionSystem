@@ -56,10 +56,16 @@ class LearningCurvePoint(BaseModel):
     validation_rmse: float | None = Field(default=None, ge=0, le=1_000_000)
 
 
+class FoldScore(BaseModel):
+    fold: int = Field(ge=1, le=20)
+    train_rmse: float | None = Field(default=None, ge=0, le=1_000_000)
+    validation_rmse: float = Field(ge=0, le=1_000_000)
+
+
 class ChartRequest(BaseModel):
     kind: Literal[
         "experiment_metrics", "parameter_curve", "genre_counts", "rating_distribution",
-        "learning_curve",
+        "learning_curve", "cv_folds",
     ]
     theme: Literal["dark", "light"] = "dark"
     language: Literal["vi", "en"] = "vi"
@@ -75,6 +81,7 @@ class ChartRequest(BaseModel):
     history: list[LearningCurvePoint] = Field(default_factory=list, max_length=20_000)
     iteration_unit: Literal["epoch", "boosting_round"] = "epoch"
     best_iteration: int | None = Field(default=None, ge=1, le=1_000_000)
+    folds: list[FoldScore] = Field(default_factory=list, max_length=20)
 
 
 router = APIRouter(prefix="/api/v1/charts", tags=["Charts"])
@@ -263,6 +270,50 @@ def _draw_parameter_curve(payload: ChartRequest, colors: dict[str, str]) -> Figu
     return figure
 
 
+def _draw_cv_folds(payload: ChartRequest, colors: dict[str, str]) -> Figure:
+    points = sorted(payload.folds, key=lambda point: point.fold)
+    if not points or len({point.fold for point in points}) != len(points):
+        raise ValueError("CV charts require nonempty, unique fold numbers.")
+    figure = _figure(payload.width, 350)
+    axes = figure.add_subplot(1, 1, 1)
+    _style_axes(axes, colors)
+    positions = list(range(len(points)))
+    bar_width = 0.36
+    train = [(position, point.train_rmse) for position, point in enumerate(points)
+             if point.train_rmse is not None]
+    if train:
+        bars = axes.bar([position - bar_width / 2 for position, _ in train],
+                        [value for _, value in train], width=bar_width,
+                        color=colors["test"], label="Train", zorder=3)
+        axes.bar_label(bars, labels=[_format_metric(value, payload.language)
+                                    for _, value in train],
+                       padding=4, fontsize=8, color=colors["text"],
+                       rotation=90 if payload.width < 520 else 0)
+    bars = axes.bar([position + bar_width / 2 for position in positions],
+                    [point.validation_rmse for point in points], width=bar_width,
+                    color=colors["validation"], label="Validation", zorder=3)
+    axes.bar_label(bars, labels=[_format_metric(point.validation_rmse, payload.language)
+                                for point in points],
+                   padding=4, fontsize=8, color=colors["text"],
+                   rotation=90 if payload.width < 520 else 0)
+    axes.set_xticks(positions, [f"Fold {point.fold}" for point in points])
+    axes.set_xlabel("Fold", labelpad=10)
+    axes.set_ylabel("RMSE", labelpad=10)
+    maximum = max(point.validation_rmse for point in points)
+    maximum = max(maximum, max((value for _, value in train), default=0))
+    axes.set_ylim(0, max(0.1, maximum * (1.45 if payload.width < 520 else 1.22)))
+    axes.yaxis.set_major_formatter(FuncFormatter(
+        lambda value, _position: _format_tick(value, payload.language)
+    ))
+    axes.yaxis.grid(True, color=colors["grid"], linewidth=0.8, alpha=0.85)
+    axes.set_axisbelow(True)
+    axes.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=2,
+                frameon=False, labelcolor=colors["muted"], fontsize=9)
+    figure.subplots_adjust(left=0.21 if payload.width < 520 else 0.12,
+                           right=0.97, top=0.85, bottom=0.18)
+    return figure
+
+
 def _draw_learning_curve(payload: ChartRequest, colors: dict[str, str]) -> Figure:
     points = sorted(payload.history, key=lambda point: point.iteration)
     if not points or not any(
@@ -387,6 +438,7 @@ def _render(payload: ChartRequest) -> str:
         "experiment_metrics": _draw_experiment_metrics,
         "parameter_curve": _draw_parameter_curve,
         "learning_curve": _draw_learning_curve,
+        "cv_folds": _draw_cv_folds,
         "genre_counts": _draw_genre_counts,
         "rating_distribution": _draw_rating_distribution,
     }

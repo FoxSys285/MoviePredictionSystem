@@ -253,6 +253,10 @@ html[data-theme="light"] .experiment-best-badge { color: #16713d; }
 .experiment-result-table-toolbar .button[aria-expanded="true"] { border-color: var(--red); }
 .experiment-charts { display: grid; gap: 24px; }
 .experiment-learning-curves { margin-top: 28px; }
+.experiment-fold-charts { margin-top: 28px; }
+.experiment-fold-charts > h3 { margin: 0 0 8px; font-size: 18px; }
+.experiment-fold-charts > p { margin: 0 0 16px; color: var(--muted); font-size: 16px; line-height: 1.6; }
+.experiment-fold-charts figcaption p { font-size: 14px; line-height: 1.6; }
 .experiment-learning-curves > h3 { margin: 0 0 8px; font-size: 18px; }
 .experiment-learning-curves > p { margin: 0 0 20px; color: var(--muted); line-height: 1.6; }
 .experiment-chart { margin: 0; padding: 24px; border: 1px solid #293340; border-radius: 6px; background: #101923; }

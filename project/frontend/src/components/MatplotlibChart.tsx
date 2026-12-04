@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { apiResourceUrl } from "../lib/api";
 import { usePreferences } from "../lib/preferences";
 import type { LearningCurvePoint, TrainingHistoryPoint } from "../lib/learning-curves";
+import type { CvScores, FoldScore } from "../lib/cv-folds";
 
 export type ChartMetricValues = { rmse: number; mae: number; r2?: number | null };
 export type ChartMetricRow = {
   key: string;
   label: string;
   trainRmse?: number | null;
+  cv?: CvScores;
   learningCurve?: TrainingHistoryPoint[];
   bestIteration?: number;
   iterationUnit?: "epoch" | "boosting_round";
@@ -19,6 +21,7 @@ type ParameterPoint = { x: number; rmse: number; mae: number };
 type ParameterSeries = { id: string; name: string; style_index: number; points: ParameterPoint[] };
 
 export type MatplotlibChartRequest =
+  | { kind: "cv_folds"; folds: FoldScore[] }
   | { kind: "experiment_metrics"; metric: "rmse" | "mae"; rows: ChartMetricRow[] }
   | { kind: "parameter_curve"; metric: "rmse" | "mae"; parameter: "alpha" | "factors";
       axis_label: string; series: ParameterSeries[] }

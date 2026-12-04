@@ -4,6 +4,13 @@ export type Language = "vi" | "en";
 export type Theme = "dark" | "light";
 
 const translations: Record<string, string> = {
+  "RMSE Train và Validation qua 5 fold": "Train and Validation RMSE across 5 folds",
+  "Mỗi fold có hai cột của cấu hình được chọn bởi CV trên tập Train, trước bước chọn mô hình bằng Validation và refit. RMSE càng thấp càng tốt.": "Each fold compares the configuration selected by CV on Train, before model selection on Validation and refitting. Lower RMSE is better.",
+  "Validation cao hơn Train rõ rệt và lặp lại ở nhiều fold là dấu hiệu có thể overfitting. Cần xem thêm learning curve; không có ngưỡng chênh lệch cố định.": "Validation substantially exceeding Train across multiple folds can indicate overfitting. Also inspect the learning curve; there is no universal gap threshold.",
+  "Trung bình 5 fold": "Mean across 5 folds",
+  "Chênh lệch Validation − Train": "Validation − Train gap",
+  "Lượt này chưa lưu đủ RMSE Train và Validation của 5 fold. Chạy lại thực nghiệm để có đủ hai cột; dữ liệu hiện có chưa đủ để nhận xét overfitting.": "This run does not contain complete Train and Validation RMSE for 5 folds. Rerun the experiment to obtain both bars; the saved data is insufficient to assess overfitting.",
+  "Biểu đồ cột RMSE Train và Validation theo fold của {name}": "Bar chart of Train and Validation RMSE by fold for {name}",
   "Thiết bị huấn luyện": "Training device",
   "Thiết bị yêu cầu": "Requested device",
   "Thiết bị thực tế": "Actual device",

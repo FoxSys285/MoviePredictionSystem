@@ -5,6 +5,7 @@ import { api, apiResourceUrl } from "../lib/api";
 import { usePreferences } from "../lib/preferences";
 import type { ExperimentChartRow } from "./ExperimentCharts";
 import type { TrainingHistoryPoint } from "../lib/learning-curves";
+import type { CvScores } from "../lib/cv-folds";
 import {
   currentExperimentJob, executionDeviceName, EXPERIMENT_SPLIT_LABEL, rankedImprovementOptions, SVD_METHOD_NAMES,
   type ExecutionDevice, type ExperimentMetrics, type ImprovementOptionResults, type SvdMethod,
@@ -64,6 +65,7 @@ type VariantResult = {
   cohort_metrics?: { test?: { groups?: { movie_history?: Record<string, CohortMetrics> } } };
   train_rmse?: Record<string, number>;
   learning_curves?: Record<string, TrainingHistoryPoint[]>;
+  cv?: Record<string, CvScores>;
   validation: Record<string, Metrics>;
   test: Record<string, Metrics>;
   best_parameters: Record<string, Record<string, unknown>>;
@@ -78,6 +80,7 @@ type ComparisonHistory = {
     validation: Metrics; test: Metrics; included_ratings?: number | null;
     train_rmse?: number | null;
     learning_curve?: TrainingHistoryPoint[];
+    cv?: CvScores;
     best_iterations?: number;
   }>>;
   baselines: Partial<Record<"global_mean" | "bias_baseline", {
@@ -212,6 +215,7 @@ export function ExperimentResults() {
       rows.push({ key: `baseline-${algorithm}`, label: names[algorithm],
         trainRmse: baselineResult?.train_rmse?.[algorithm], validation, test,
         learningCurve: baselineResult?.learning_curves?.[algorithm],
+        cv: baselineResult?.cv?.[algorithm],
         bestIteration: baselineResult?.best_iterations?.[algorithm],
         iterationUnit: algorithm === "linear" ? undefined
           : algorithm === "xgboost" ? "boosting_round" : "epoch" });
@@ -223,6 +227,7 @@ export function ExperimentResults() {
       label: option.name,
       trainRmse: option.train_rmse, validation: option.validation, test: option.test,
       learningCurve: option.learning_curve, bestIteration: option.best_iterations,
+      cv: option.cv,
       iterationUnit: "epoch",
     });
   }

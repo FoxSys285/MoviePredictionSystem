@@ -113,7 +113,7 @@ def grid_search_algorithm(
         cv=make_cv_folds(train) if cv is None else cv,
         n_jobs=n_jobs,
         error_score="raise",
-        return_train_score=False,
+        return_train_score=True,
     )
     search.fit(train.drop(columns="rating"), train.rating.to_numpy())
     return search
@@ -289,6 +289,15 @@ def _cv_metrics(search, index):
         }
         if fold_scores:
             entry["folds"] = fold_scores
+        # Keep validation keys unchanged for existing result consumers. Train
+        # scores come from the same fold estimator, before any outer refit.
+        if f"mean_train_{metric}" in search.cv_results_:
+            entry["train_mean"] = float(-search.cv_results_[f"mean_train_{metric}"][index])
+            entry["train_std"] = float(search.cv_results_[f"std_train_{metric}"][index])
+            entry["train_folds"] = [
+                float(-search.cv_results_[f"split{fold}_train_{metric}"][index])
+                for fold in range(len(fold_scores))
+            ]
         metrics[metric] = entry
     return metrics
 

@@ -1,4 +1,5 @@
 import type { TrainingHistoryPoint } from "./learning-curves";
+import type { CvScores } from "./cv-folds";
 
 const SPLIT_STRATEGY = "per_user_temporal";
 export const EXECUTION_DEVICE_NAMES = { auto: "Tự động", cpu: "CPU", cuda: "GPU (CUDA)" } as const;
@@ -39,6 +40,7 @@ export type ImprovementOptionResult = {
   run_sample_size?: "250k" | "25m" | "legacy";
   included_ratings?: number | null;
   train_rmse?: number | null;
+  cv?: CvScores;
   validation: ExperimentMetrics;
   test: ExperimentMetrics;
   validation_alpha_curve?: { alpha: number; rmse: number; mae: number }[];

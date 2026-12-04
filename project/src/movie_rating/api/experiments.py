@@ -96,6 +96,9 @@ def experiment_router(settings):
                 best_iteration = (variant.get("best_iterations") or {}).get(model)
                 if best_iteration is not None:
                     scores["best_iterations"] = best_iteration
+                cv = (variant.get("cv") or {}).get(model)
+                if cv:
+                    scores["cv"] = cv
                 return scores
             return None
 
@@ -171,7 +174,7 @@ def experiment_router(settings):
                 for key in ("alpha", "factor_curve", "validation_alpha_curve",
                             "validation_selection", "alpha_selection", "search_seconds",
                             "validation_seconds", "refit_seconds", "learning_curve",
-                            "best_iterations", "drift"):
+                            "best_iterations", "drift", "cv"):
                     if key in option:
                         item[key] = option[key]
                 options.append(item)
