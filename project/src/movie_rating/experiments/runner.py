@@ -10,7 +10,7 @@ from sklearn.metrics import make_scorer, mean_absolute_error, root_mean_squared_
 from sklearn.model_selection import GridSearchCV, ParameterGrid
 from sklearn.utils.validation import check_is_fitted
 
-from movie_rating.experiments import SPLIT_STRATEGY, SVD_GENRE_METHOD, SVD_METHOD_NAMES
+from movie_rating.experiments import DEFAULT_SVD_METHOD, SPLIT_STRATEGY, SVD_GENRE_METHOD, SVD_METHOD_NAMES
 from movie_rating.experiments.algorithms import ALGORITHM_REGISTRY, build_algorithm
 from movie_rating.experiments.algorithms.svd.improved import SVD_GENRE_ALPHA_VALUES
 from movie_rating.experiments.baseline import BiasBaseline, GlobalMeanBaseline
@@ -54,6 +54,7 @@ class MovieRegressor(RegressorMixin, BaseEstimator):
         training = X.drop(columns="rating", errors="ignore").copy()
         training["rating"] = np.asarray(y, dtype=np.float64)
         self.model_ = build_algorithm(self.algorithm, self.variant, **(self.parameters or {}))
+        self.model_.record_train_rmse = False
         if self.report is not None:
             self.report(f"search:{self.algorithm}",
                         f"{self.algorithm}: fit {len(training):,} ratings")
@@ -352,6 +353,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         "bias_baseline": _score(bias_reference, validation),
     }
     models, best_parameters, final_parameters, cv_metrics, best_iterations = {}, {}, {}, {}, {}
+    learning_curves = {}
     improved_option = None
     option_key = f"option:svd:{method}" if method is not None else None
     search_seconds, validation_seconds, refit_seconds = {}, {}, {}
@@ -424,10 +426,13 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                     cv_parameters=cv_parameters, alpha=parameters["genre_alpha"],
                     alpha_selection="validation", validation_alpha_curve=alpha_curve,
                 )
+            if method == DEFAULT_SVD_METHOD:
+                improved_option["drift"] = {"validation_fit": model.drift_summary()}
             models[algorithm] = model
             best_parameters[algorithm] = parameters
             final_parameters[algorithm] = final_option_parameters
             best_iterations[algorithm] = count
+            learning_curves[algorithm] = model.learning_curve_
             cv_metrics[algorithm] = cv_result
             validation_metrics[algorithm] = metrics
             search_seconds[algorithm] = option_search_seconds
@@ -469,6 +474,8 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             best_iterations[algorithm] = int(count)
             final_parameters[algorithm][model.iteration_parameter] = int(count)
         models[algorithm] = model
+        if getattr(model, "learning_curve_", None):
+            learning_curves[algorithm] = model.learning_curve_
         validation_metrics[algorithm] = _score(model, validation)
         validation_seconds[algorithm] = perf_counter() - val_started
         if report is not None:
@@ -509,6 +516,8 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             refit_seconds[algorithm] = perf_counter() - refit_started
             if improved_option is not None:
                 improved_option["refit_seconds"] = refit_seconds[algorithm]
+                if method == DEFAULT_SVD_METHOD:
+                    improved_option["drift"]["refit"] = models[algorithm].drift_summary()
         reference.fit(history)
         bias_reference.fit(history)
 
@@ -566,6 +575,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         "best_parameters": best_parameters,
         "final_parameters": final_parameters,
         "best_iterations": best_iterations,
+        "learning_curves": learning_curves,
         "improvement_options": {"svd": [improved_option]} if improved_option is not None else {},
         "cv": cv_metrics,
         "search_seconds": search_seconds,

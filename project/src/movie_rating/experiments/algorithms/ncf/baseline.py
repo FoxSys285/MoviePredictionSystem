@@ -12,7 +12,7 @@ from movie_rating.experiments.algorithms.base import (
     positive_integer,
 )
 from movie_rating.experiments.data import validate_ratings
-from movie_rating.experiments.evaluation import rmse
+from movie_rating.experiments.evaluation import prediction_rmse, rmse
 from movie_rating.experiments.features import RatingIndex, fit_biases
 
 
@@ -128,11 +128,11 @@ class NCFBaseline(MovieAlgorithm):
                 self.network_.user_bias.weight[:, 0].copy_(torch.from_numpy(bu))
                 self.network_.item_bias.weight[:, 0].copy_(torch.from_numpy(bi))
             optimizer = self._build_optimizer(options)
-            self._train(users, items, values, optimizer, validation)
+            self._train(users, items, values, optimizer, validation, ratings)
         self.network_.eval()
         return self
 
-    def _train(self, users, items, values, optimizer, validation):
+    def _train(self, users, items, values, optimizer, validation, ratings):
         options = self.options_
         rng = np.random.default_rng(options["seed"])
         # Safe A1: prepare training tensors once before the epoch loop.
@@ -188,6 +188,8 @@ class NCFBaseline(MovieAlgorithm):
             self.network_.eval()
             row = {"epoch": epoch + 1, "online_train_mse": total / len(values)}
             if encoded_val is not None:
+                if self.record_train_rmse:
+                    row["train_rmse"] = prediction_rmse(self, ratings)
                 val_u, val_i, val_y = encoded_val
                 score = rmse(val_y, self._predict_encoded(val_u, val_i))
                 row["validation_rmse"] = score

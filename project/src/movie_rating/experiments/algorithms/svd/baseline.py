@@ -9,7 +9,7 @@ from movie_rating.experiments.algorithms.base import (
     positive_integer,
 )
 from movie_rating.experiments.data import validate_ratings
-from movie_rating.experiments.evaluation import rmse
+from movie_rating.experiments.evaluation import prediction_rmse, rmse
 from movie_rating.experiments.features import RatingIndex, fit_biases
 from movie_rating.memory import BATCH_ROWS
 
@@ -90,6 +90,8 @@ class SVDBaseline(MovieAlgorithm):
             self._refresh_prediction_state()
             row = {"epoch": epoch + 1, "online_train_rmse": float(np.sqrt(loss))}
             if validation is not None:
+                if self.record_train_rmse:
+                    row["train_rmse"] = prediction_rmse(self, ratings)
                 score = rmse(validation.rating, self.predict(validation.drop(columns="rating")))
                 row["validation_rmse"] = score
                 if score < best - min_delta:
@@ -218,8 +220,9 @@ class SVDBaseline(MovieAlgorithm):
         squared_error = torch.zeros((), dtype=torch.float64, device=self.device_)
         mean = float(self.index_.mean_)
         method = self.options_.get("method")
-        implicit = method in {"svd_plus_plus", "svd_plus_plus_genre"}
+        implicit = method == "svd_plus_plus_genre"
         genre = method == "svd_plus_plus_genre"
+        adaptive_drift = method == "svd_aupd"
         history_ptr = self._gpu_aux_.get("history_ptr")
         history_items = self._gpu_aux_.get("history_items")
 
@@ -280,10 +283,21 @@ class SVDBaseline(MovieAlgorithm):
             else:
                 prediction = prediction + (p * q).sum(dim=1)
 
+            if adaptive_drift:
+                beta = self._gpu_tables_["drift_beta_"].weight.reshape(())
+                drift = torch.as_tensor(self.training_drift_[rows], dtype=torch.float32,
+                                        device=self.device_)
+                prediction = prediction + beta * drift
+                reg_loss = reg_loss + 0.5 * self.drift_regularization_ * len(rows) * beta.square()
+
             error = prediction - target
             loss = 0.5 * error.square().sum() + reg_loss
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
+            if adaptive_drift:
+                # This coefficient is shared by all rows: use its mean mini-batch
+                # gradient to avoid step sizes growing with batch_size.
+                self._gpu_tables_["drift_beta_"].weight.grad.div_(len(rows))
             optimizer.step()
             squared_error += error.detach().square().sum().to(torch.float64)
 
@@ -309,6 +323,10 @@ class SVDBaseline(MovieAlgorithm):
         """Rebuild derived state after an epoch or checkpoint restoration."""
 
     def predict(self, pairs):
+        return np.clip(self._predict_raw(pairs), 0.5, 5.0)
+
+    def _predict_raw(self, pairs):
+        """Allow additional predictors to be combined before the final rating clip."""
         self.require_fitted("index_")
         users, items = self.index_.transform(pairs)
         output = np.full(len(pairs), self.index_.mean_)
@@ -320,4 +338,4 @@ class SVDBaseline(MovieAlgorithm):
             rows = both[start:start + BATCH_ROWS]
             output[rows] += np.einsum("ij,ij->i", self.user_factors_[users[rows]],
                                      self.item_factors_[items[rows]])
-        return np.clip(output, 0.5, 5.0)
+        return output

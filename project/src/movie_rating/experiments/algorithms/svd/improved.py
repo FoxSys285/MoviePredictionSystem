@@ -1,15 +1,16 @@
-"""Implicit-feedback and genre-aware SVD++ variants."""
+"""Adaptive user preference drift SVD and genre-aware SVD++."""
 
 import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix
 
-from movie_rating.experiments import SVD_IMPROVEMENT_METHODS
+from movie_rating.experiments import DEFAULT_SVD_METHOD, SVD_GENRE_METHOD, SVD_IMPROVEMENT_METHODS
 from movie_rating.experiments.algorithms.base import finite_number
 from movie_rating.experiments.algorithms.svd.baseline import SVDBaseline
+from movie_rating.experiments.algorithms.svd.drift import PreferenceDrift
 from movie_rating.experiments.algorithms.svd.kernels import (
-    implicit_epoch,
     implicit_genre_epoch,
+    adaptive_drift_epoch,
 )
 from movie_rating.memory import BATCH_ROWS
 
@@ -17,11 +18,12 @@ SVD_GENRE_ALPHA_VALUES = (0.1, 0.25, 0.5, 1.0)
 
 
 class SVDImproved(SVDBaseline):
-    """Add implicit feedback, optionally with train-fitted genre embeddings."""
+    """Choose past-only adaptive preference drift or SVD++ genre embeddings."""
 
     defaults = {
-        **SVDBaseline.defaults, "method": "svd_plus_plus",
-        "genre_alpha": 0.5,
+        **SVDBaseline.defaults, "method": DEFAULT_SVD_METHOD,
+        "genre_alpha": 0.5, "drift_window_days": 90, "drift_kappa": 20,
+        "drift_smoothing": 5, "drift_regularization": None,
     }
 
     def _initialize_extra(self, ratings, users, items, values, rng, movies=None):
@@ -29,6 +31,17 @@ class SVDImproved(SVDBaseline):
         methods = {method for method, _ in SVD_IMPROVEMENT_METHODS}
         if options["method"] not in methods:
             raise ValueError(f"method must be one of {sorted(methods)}.")
+        if options["method"] == DEFAULT_SVD_METHOD:
+            self.drift_features_ = PreferenceDrift(
+                window_days=options["drift_window_days"], kappa=options["drift_kappa"],
+                smoothing=options["drift_smoothing"]).fit(ratings, movies)
+            # transform reads only query IDs/timestamps; avoid copying a 25M-row frame.
+            self.training_drift_ = self.drift_features_.transform(ratings)
+            self.drift_beta_ = np.zeros(1, dtype=np.float32)
+            self.drift_regularization_ = finite_number(
+                "drift_regularization", options["regularization"]
+                if options["drift_regularization"] is None else options["drift_regularization"])
+            return
         self.regularizations_ = (options["regularization"],) * 3
         n_users, n_items = len(self.index_.user_ids_), len(self.index_.movie_ids_)
         self.history_ = csr_matrix((np.ones(len(users), dtype=np.float32), (users, items)),
@@ -40,7 +53,7 @@ class SVDImproved(SVDBaseline):
         self.rating_rows_ = shuffled[np.argsort(users[shuffled], kind="stable")]
         self.rating_ptr_ = np.r_[0, np.cumsum(np.bincount(users, minlength=n_users))]
         self.implicit_factors_ = rng.normal(0, 0.05, self.item_factors_.shape).astype(np.float32)
-        if options["method"] == "svd_plus_plus_genre":
+        if options["method"] == SVD_GENRE_METHOD:
             self.genre_alpha_ = finite_number("genre_alpha", options["genre_alpha"])
             self._fit_genre_metadata(movies)
             self.genre_factors_ = rng.normal(
@@ -114,49 +127,50 @@ class SVDImproved(SVDBaseline):
         if self.device_.type == "cuda":
             return self._run_gpu_epoch(users, items, values, rng, learning_rate,
                                        regularization)
-        if self.options_["method"] == "svd_plus_plus_genre":
-            return implicit_genre_epoch(
-                items, values, self.rating_rows_, self.rating_ptr_, self.history_.indices,
-                self.history_.indptr, rng.permutation(len(self.index_.user_ids_)),
-                self.user_factors_, self.item_factors_, self.implicit_factors_,
-                self.genre_factors_, self.training_genre_indices_, self.training_genre_ptr_,
-                self.training_item_genre_counts_, self.genre_alpha_, self.user_bias_,
-                self.item_bias_, self.index_.mean_, learning_rate,
-                *self.regularizations_)
-        return implicit_epoch(
+        if self.options_["method"] == DEFAULT_SVD_METHOD:
+            return adaptive_drift_epoch(
+                users, items, values, self.training_drift_, rng.permutation(len(values)),
+                self.user_factors_, self.item_factors_, self.user_bias_, self.item_bias_, self.drift_beta_,
+                self.index_.mean_, learning_rate, regularization, self.drift_regularization_)
+        return implicit_genre_epoch(
             items, values, self.rating_rows_, self.rating_ptr_, self.history_.indices,
             self.history_.indptr, rng.permutation(len(self.index_.user_ids_)),
             self.user_factors_, self.item_factors_, self.implicit_factors_,
-            self.user_bias_, self.item_bias_, self.index_.mean_, learning_rate,
+            self.genre_factors_, self.training_genre_indices_, self.training_genre_ptr_,
+            self.training_item_genre_counts_, self.genre_alpha_, self.user_bias_,
+            self.item_bias_, self.index_.mean_, learning_rate,
             *self.regularizations_)
 
     def _gpu_state_names(self):
         names = list(super()._gpu_state_names())
         method = self.options_["method"]
-        names.append("implicit_factors_")
-        if method == "svd_plus_plus_genre":
-            names.append("genre_factors_")
+        if method == DEFAULT_SVD_METHOD:
+            return (*names, "drift_beta_")
+        names.extend(("implicit_factors_", "genre_factors_"))
         return tuple(names)
 
     def _state_arrays(self):
-        if self.options_["method"] == "svd_plus_plus_genre":
-            extra = (self.implicit_factors_, self.genre_factors_)
-        else:
-            extra = (self.implicit_factors_,)
-        return (*super()._state_arrays(), *extra)
+        if self.options_["method"] == DEFAULT_SVD_METHOD:
+            return (*super()._state_arrays(), self.drift_beta_)
+        return (*super()._state_arrays(), self.implicit_factors_, self.genre_factors_)
 
     def _refresh_prediction_state(self):
+        if self.options_["method"] == DEFAULT_SVD_METHOD:
+            return
         self.implicit_users_ = np.asarray(self.history_ @ self.implicit_factors_)
         self.implicit_users_ *= self.history_norm_[:, None]
 
     def predict(self, pairs):
         self.require_fitted("index_")
+        if self.options_["method"] == DEFAULT_SVD_METHOD:
+            raw = self._predict_raw(pairs)
+            raw += float(self.drift_beta_[0]) * self.drift_features_.transform(pairs)
+            return np.clip(raw, 0.5, 5.0)
         users, items = self.index_.transform(pairs)
         if pairs.empty:
             return np.empty(0, dtype=np.float64)
         output = np.full(len(pairs), self.index_.mean_)
-        genre_embedded = self.options_["method"] == "svd_plus_plus_genre"
-        movie_ids = pairs.movieId.to_numpy(dtype=np.int64) if genre_embedded else None
+        movie_ids = pairs.movieId.to_numpy(dtype=np.int64)
         for start in range(0, len(pairs), BATCH_ROWS):
             stop = start + BATCH_ROWS
             u, i = users[start:stop], items[start:stop]
@@ -164,15 +178,21 @@ class SVDImproved(SVDBaseline):
             known_u, known_i = u >= 0, i >= 0
             batch[known_u] += self.user_bias_[u[known_u]]
             batch[known_i] += self.item_bias_[i[known_i]]
-            both = known_u & known_i
-            if genre_embedded:
-                factors = self.user_factors_[u[known_u]] + self.implicit_users_[u[known_u]]
-                item_vectors = self._genre_vectors_for_ids(movie_ids[start:stop])
-                item_vectors *= self.genre_alpha_
-                item_vectors[known_i] += self.item_factors_[i[known_i]]
-                batch[known_u] += np.einsum("ij,ij->i", factors, item_vectors[known_u])
-            else:
-                factors = self.user_factors_[u[both]] + self.implicit_users_[u[both]]
-                batch[both] += np.einsum(
-                    "ij,ij->i", factors, self.item_factors_[i[both]])
+            factors = self.user_factors_[u[known_u]] + self.implicit_users_[u[known_u]]
+            item_vectors = self._genre_vectors_for_ids(movie_ids[start:stop])
+            item_vectors *= self.genre_alpha_
+            item_vectors[known_i] += self.item_factors_[i[known_i]]
+            batch[known_u] += np.einsum("ij,ij->i", factors, item_vectors[known_u])
         return np.clip(output, 0.5, 5.0)
+
+    def drift_summary(self):
+        """Persist the learned effect and feature coverage, separately from hyperparameters."""
+        return {
+            "beta": float(self.drift_beta_[0]),
+            "window_days": self.drift_features_.window_days,
+            "kappa": self.drift_features_.kappa,
+            "smoothing": self.drift_features_.smoothing,
+            "regularization": self.drift_regularization_,
+            "history_ratings": len(self.training_drift_),
+            "active_ratings": int(np.count_nonzero(np.abs(self.training_drift_) > 1e-12)),
+        }

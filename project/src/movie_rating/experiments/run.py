@@ -102,7 +102,7 @@ def main():
                         help="Rating sample preset; all uses the complete dataset")
     parser.add_argument("--variant", choices=["baseline", "improved", "both"], default="both")
     parser.add_argument("--improvement-method", choices=SVD_METHOD_NAMES,
-                        help="One method for improved or both (default: svd_plus_plus)")
+                        help="One method for improved or both (default: svd_aupd)")
     parser.add_argument("--refit-85", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--run-id")

@@ -2,11 +2,11 @@
 
 ALGORITHM_IDS = ("linear", "xgboost", "svd", "ncf")
 SPLIT_STRATEGY = "per_user_temporal"
-DEFAULT_SVD_METHOD = "svd_plus_plus"
+DEFAULT_SVD_METHOD = "svd_aupd"
 SVD_GENRE_METHOD = "svd_plus_plus_genre"
 SVD_IMPROVEMENT_METHODS = (
-    (DEFAULT_SVD_METHOD, "SVD++"),
-    (SVD_GENRE_METHOD, "SVD++ + Genre Embeddings"),
+    (DEFAULT_SVD_METHOD, "SVD-AUPD"),
+    (SVD_GENRE_METHOD, "SVD++ with Genre Embeddings"),
 )
 SVD_METHOD_NAMES = dict(SVD_IMPROVEMENT_METHODS)
 
@@ -20,5 +20,5 @@ def resolve_improvement_method(variant, method):
     if method is None:
         return DEFAULT_SVD_METHOD
     if not isinstance(method, str) or method not in SVD_METHOD_NAMES:
-        raise ValueError("Chọn SVD++ hoặc SVD++ + Genre Embeddings.")
+        raise ValueError("Chọn SVD-AUPD hoặc SVD++ with Genre Embeddings.")
     return method

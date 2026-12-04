@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { List, SlidersHorizontal, Trophy } from "lucide-react";
+import { List, SlidersHorizontal } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { api, apiResourceUrl } from "../lib/api";
 import { usePreferences } from "../lib/preferences";
 import type { ExperimentChartRow } from "./ExperimentCharts";
+import type { TrainingHistoryPoint } from "../lib/learning-curves";
 import {
   currentExperimentJob, EXPERIMENT_SPLIT_LABEL, rankedImprovementOptions, SVD_METHOD_NAMES,
   type ExperimentMetrics, type ImprovementOptionResults, type SvdMethod,
@@ -60,6 +61,7 @@ type VariantResult = {
   improvement_options?: ImprovementOptionResults;
   cohort_metrics?: { test?: { groups?: { movie_history?: Record<string, CohortMetrics> } } };
   train_rmse?: Record<string, number>;
+  learning_curves?: Record<string, TrainingHistoryPoint[]>;
   validation: Record<string, Metrics>;
   test: Record<string, Metrics>;
   best_parameters: Record<string, Record<string, unknown>>;
@@ -73,6 +75,8 @@ type ComparisonHistory = {
   algorithm_baselines?: Partial<Record<"svd", {
     validation: Metrics; test: Metrics; included_ratings?: number | null;
     train_rmse?: number | null;
+    learning_curve?: TrainingHistoryPoint[];
+    best_iterations?: number;
   }>>;
   baselines: Partial<Record<"global_mean" | "bias_baseline", {
     validation: Metrics; test: Metrics; included_ratings?: number | null;
@@ -95,7 +99,6 @@ const phases: Record<string, string> = {
 const comparisonModes = [
   { id: "overview", label: "Kết quả thực nghiệm", icon: List },
   { id: "options", label: "So sánh các phương án SVD cải tiến", icon: SlidersHorizontal },
-  { id: "best", label: "Phương án SVD cải tiến tốt nhất", icon: Trophy },
 ] as const;
 
 export function ExperimentResults() {
@@ -205,14 +208,20 @@ export function ExperimentResults() {
     const test = baselineResult?.test[algorithm];
     if (validation && test) {
       rows.push({ key: `baseline-${algorithm}`, label: names[algorithm],
-        trainRmse: baselineResult?.train_rmse?.[algorithm], validation, test });
+        trainRmse: baselineResult?.train_rmse?.[algorithm], validation, test,
+        learningCurve: baselineResult?.learning_curves?.[algorithm],
+        bestIteration: baselineResult?.best_iterations?.[algorithm],
+        iterationUnit: algorithm === "linear" ? undefined
+          : algorithm === "xgboost" ? "boosting_round" : "epoch" });
     }
   }
   for (const option of svdOptions) {
     rows.push({
       key: `improved-svd-${option.id}`,
-      label: option.alpha == null ? option.name : `${option.name} · alpha=${option.alpha}`,
+      label: option.name,
       trainRmse: option.train_rmse, validation: option.validation, test: option.test,
+      learningCurve: option.learning_curve, bestIteration: option.best_iterations,
+      iterationUnit: "epoch",
     });
   }
   const stage = run?.job.stage.split(":") || [];
@@ -227,8 +236,10 @@ export function ExperimentResults() {
       ? `${names[key]} · ${number(metrics.included_ratings)} ${t("Lượt đánh giá")}` : names[key];
     return metrics ? [{ key, label, trainRmse: metrics.train_rmse, ...metrics }] : [];
   }).concat(Object.entries(historyComparison?.algorithm_baselines || {}).map(([algorithm, metrics]) => ({
-    key: `${algorithm}_baseline`, label: `${names[algorithm]} · ${t("Mô hình cơ sở")}`,
+    key: `${algorithm}_baseline`, label: `${names[algorithm]} (${t("Cơ sở")})`,
     trainRmse: metrics!.train_rmse, ...metrics!,
+    learningCurve: metrics!.learning_curve, bestIteration: metrics!.best_iterations,
+    iterationUnit: "epoch" as const,
   })));
 
   return <div className="experiment-results">
@@ -318,7 +329,7 @@ export function ExperimentResults() {
         </dl>
       </section>}
       {improvedResult && svdOptions.length === 0 && <p role="status">
-        {t("Lượt này chưa có kết quả SVD++ hoặc SVD++ + Genre Embeddings.")}
+        {t("Lượt này chưa có kết quả SVD-AUPD hoặc SVD++ with Genre Embeddings.")}
       </p>}
       {mode === "overview" && rows.length > 0 && <>
         <ExperimentMetricsTable rows={rows} />
@@ -331,7 +342,7 @@ export function ExperimentResults() {
               option.validation_alpha_curve?.length)} parameter="alpha" />}
         </>}
         {genreSvdOption && genreMovieHistory && <section className="experiment-cohort-results">
-          <h3>{t("SVD++ + Genre Embeddings · sai số Test theo lịch sử đánh giá phim")}</h3>
+          <h3>{t("SVD++ with Genre Embeddings · sai số Test theo lịch sử đánh giá phim")}</h3>
           <div className="experiment-result-table-wrap" tabIndex={0}>
             <table className="experiment-result-table">
               <thead><tr><th>{t("Lịch sử phim trong Train")}</th><th>{t("Số lượt Test")}</th>
@@ -360,7 +371,8 @@ export function ExperimentResults() {
           </section>}
           {svdOptions.map((option) => <section key={option.id}>
             <h3>{option.name}</h3>
-            <pre>{JSON.stringify({ parameters: option.parameters, best_iterations: option.best_iterations }, null, 2)}</pre>
+            <pre>{JSON.stringify({ parameters: option.parameters, best_iterations: option.best_iterations,
+              ...(option.drift ? { drift: option.drift } : {}) }, null, 2)}</pre>
           </section>)}
         </details>
       </>}
@@ -375,7 +387,6 @@ export function ExperimentResults() {
       options={historyComparison?.options.svd}
       baselines={comparisonBaselines}
       historyRunCount={historyComparison?.run_count || 0}
-      showSourceSize={sampleFilter === "25m"}
       loading={historyLoading} />}
   </div>;
 }

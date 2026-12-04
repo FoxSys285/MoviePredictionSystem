@@ -82,16 +82,24 @@ class XGBoostBaseline(MovieAlgorithm):
                 validation_features = stack.enter_context(feature_buffer(
                     len(validation), len(self.features_.feature_names_),
                     self.features_.iter_batches(validation)))
-                eval_set = [(validation_features, validation.rating.to_numpy())]
+                # Validation stays last: the existing early-stopping rule is unchanged.
+                eval_set = ([(features, self.features_.training_targets(ratings))]
+                            if self.record_train_rmse else [])
+                eval_set.append((validation_features, validation.rating.to_numpy()))
             self.estimator_.fit(features, self.features_.training_targets(ratings),
                                 eval_set=eval_set, verbose=False)
         self.best_iterations_ = (int(self.estimator_.best_iteration) + 1
                                  if validation is not None else options["n_estimators"])
         self.learning_curve_ = []
         if validation is not None:
-            history = self.estimator_.evals_result()["validation_0"]["rmse"]
+            histories = self.estimator_.evals_result()
+            validation_key = "validation_1" if self.record_train_rmse else "validation_0"
+            history = histories[validation_key]["rmse"]
             self.learning_curve_ = [{"iteration": i + 1, "validation_rmse": float(value)}
                                     for i, value in enumerate(history)]
+            if self.record_train_rmse:
+                for row, value in zip(self.learning_curve_, histories["validation_0"]["rmse"]):
+                    row["train_rmse"] = float(value)
         return self
 
     def predict(self, pairs):

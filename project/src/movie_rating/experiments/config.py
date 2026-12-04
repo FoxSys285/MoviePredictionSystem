@@ -24,6 +24,12 @@ def default_parameter_grids(variant="baseline", *, improvement_method=None):
     method = resolve_improvement_method(variant, improvement_method)
     if method is None:
         return deepcopy(BASELINE_GRIDS)
+    if method == DEFAULT_SVD_METHOD:
+        return {"svd": {
+            "method": [method], "factors": [16, 32], "epochs": [20],
+            "regularization": [0.02, 0.05], "drift_window_days": [30, 90, 180],
+            "drift_kappa": [5, 20], "drift_smoothing": [5],
+        }}
     grid = {"method": [method], "factors": [32, 64], "regularization": [0.02, 0.05],
             "epochs": [20]}
     if method == SVD_GENRE_METHOD:

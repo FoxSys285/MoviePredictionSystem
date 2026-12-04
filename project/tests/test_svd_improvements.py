@@ -16,6 +16,8 @@ from movie_rating.experiments.algorithms.svd.kernels import implicit_epoch
 from movie_rating.experiments.config import default_parameter_grids, svd_search_grid
 from movie_rating.experiments.data import split_data
 from movie_rating.experiments.runner import _parameter_curve, run_experiment
+from movie_rating.api.experiments import StartExperiment
+from pydantic import ValidationError
 
 
 def sample_ratings():
@@ -24,6 +26,11 @@ def sample_ratings():
          "timestamp": 1_000_000_000 + i * 86400 * 30 + u}
         for u in range(1, 5) for i in range(20)
     ])
+
+
+def sample_movies():
+    return pd.DataFrame({"movieId": range(1, 21),
+                         "genres": ["Action" if i % 2 else "Drama" for i in range(1, 21)]})
 
 
 class ImplicitKernelTests(unittest.TestCase):
@@ -70,8 +77,8 @@ class SVDModelTests(unittest.TestCase):
                                 "timestamp": [2_000_000_000] * 4})
         for method, _ in SVD_IMPROVEMENT_METHODS:
             with self.subTest(method=method):
-                model = SVDImproved(method=method, factors=3, epochs=3).fit(self.train)
-                other = SVDImproved(method=method, factors=3, epochs=3).fit(self.train)
+                model = SVDImproved(method=method, factors=3, epochs=3, device="cpu").fit(self.train, sample_movies())
+                other = SVDImproved(method=method, factors=3, epochs=3, device="cpu").fit(self.train, sample_movies())
                 actual = model.predict(queries)
                 assert_array_equal(actual, other.predict(queries))
                 self.assertTrue(np.all((actual >= 0.5) & (actual <= 5)))
@@ -82,7 +89,7 @@ class SVDModelTests(unittest.TestCase):
                 assert_array_equal(model.index_.movie_ids_, np.arange(1, 15))
 
     def test_implicit_history_contains_only_training_items_and_uses_sqrt_normalization(self):
-        model = SVDImproved(method="svd_plus_plus", factors=3, epochs=2).fit(self.train)
+        model = SVDImproved(method="svd_plus_plus_genre", factors=3, epochs=2).fit(self.train, sample_movies())
         for u in range(4):
             indices = model.history_.indices[model.history_.indptr[u]:model.history_.indptr[u + 1]]
             assert_array_equal(model.index_.movie_ids_[indices], np.arange(1, 15))
@@ -91,24 +98,25 @@ class SVDModelTests(unittest.TestCase):
         pairs = self.train.iloc[:4].drop(columns="rating")
         u, i = model.index_.transform(pairs)
         expected = model.index_.mean_ + model.user_bias_[u] + model.item_bias_[i]
-        expected += np.einsum("ij,ij->i", model.item_factors_[i],
+        item_vectors = model.item_factors_[i] + model.genre_alpha_ * model._genre_vectors_for_ids(pairs.movieId.to_numpy())
+        expected += np.einsum("ij,ij->i", item_vectors,
                               model.user_factors_[u] + model.implicit_users_[u])
         assert_allclose(model.predict(pairs), np.clip(expected, 0.5, 5), atol=1e-6)
 
     def test_duplicate_observations_do_not_duplicate_implicit_history(self):
         train = pd.concat([self.train, self.train.iloc[:2]], ignore_index=True)
-        model = SVDImproved(method="svd_plus_plus", factors=2, epochs=1).fit(train)
+        model = SVDImproved(method="svd_plus_plus_genre", factors=2, epochs=1).fit(train)
         self.assertEqual(model.history_.nnz, len(self.train))
         assert_allclose(model.history_norm_, 1 / np.sqrt(14))
 
     def test_early_stopping_restores_every_parameter_and_implicit_cache(self):
         for method, _ in SVD_IMPROVEMENT_METHODS:
             with self.subTest(method=method):
-                reference = SVDImproved(method=method, factors=2, epochs=1).fit(self.train)
-                model = SVDImproved(method=method, factors=2, epochs=4, patience=1)
+                reference = SVDImproved(method=method, factors=2, epochs=1, device="cpu").fit(self.train, sample_movies())
+                model = SVDImproved(method=method, factors=2, epochs=4, patience=1, device="cpu")
                 with patch("movie_rating.experiments.algorithms.svd.baseline.rmse",
                            side_effect=[0.5, 0.6]):
-                    model.fit_with_validation(self.train, self.val)
+                    model.fit_with_validation(self.train, self.val, sample_movies())
                 self.assertEqual(model.best_iterations_, 1)
                 self.assertEqual(len(model.learning_curve_), 2)
                 for actual, expected in zip(model._state_arrays(), reference._state_arrays()):
@@ -117,12 +125,34 @@ class SVDModelTests(unittest.TestCase):
 
     def test_removed_time_aware_method_is_rejected(self):
         for options in ({"method": "missing"}, {"method": "time_aware_bias"},
-                        {"method": "separate_regularization"}):
+                        {"method": "separate_regularization"},
+                        {"method": "svd_plus_plus"}):
             with self.subTest(options=options), self.assertRaises(ValueError):
-                SVDImproved(epochs=1, **options).fit(self.train)
+                SVDImproved(epochs=1, **options).fit(self.train, sample_movies())
+
+    def test_genre_embeddings_support_unseen_movies_using_train_genres_only(self):
+        movies = pd.DataFrame({"movieId": [*range(1, 15), 999, 1000],
+                               "genres": ["Action|Drama"] * 14 + ["Action", "UnseenGenre"]})
+        model = SVDImproved(method="svd_plus_plus_genre", epochs=2, factors=3,
+                            device="cpu", genre_alpha=0.5).fit(self.train, movies)
+        self.assertEqual(model.genre_names_, ["Action", "Drama"])
+        queries = pd.DataFrame({"userId": [1, 1, 999], "movieId": [999, 1000, 999]})
+        user_vector = model.user_factors_[0] + model.implicit_users_[0]
+        base = model.index_.mean_ + model.user_bias_[0]
+        expected = [base + 0.5 * user_vector @ model.genre_factors_[0],
+                    base, model.index_.mean_]
+        assert_allclose(model.predict(queries), np.clip(expected, 0.5, 5), atol=1e-6)
 
 
 class SVDProtocolTests(unittest.TestCase):
+    def test_api_accepts_current_methods_and_rejects_retired_svd_plus_plus(self):
+        for method, _ in SVD_IMPROVEMENT_METHODS:
+            body = StartExperiment(variant="improved", algorithms=["svd"],
+                                   improvement_method=method, refit_85=True)
+            self.assertEqual(body.improvement_method, method)
+        with self.assertRaises(ValidationError):
+            StartExperiment(variant="improved", algorithms=["svd"], improvement_method="svd_plus_plus")
+
     def test_factor_curve_sorts_and_keeps_mae_paired_with_best_rmse_candidate(self):
         search = SimpleNamespace(cv_results_={
             "params": [{"parameters": {"factors": value}} for value in (64, 32, 32, 64)],
@@ -139,16 +169,20 @@ class SVDProtocolTests(unittest.TestCase):
         ])
 
     def test_search_grid_has_one_method_and_leaves_genre_alpha_for_validation(self):
-        self.assertEqual(default_parameter_grids("improved")["svd"]["method"], ["svd_plus_plus"])
+        self.assertEqual(default_parameter_grids("improved")["svd"]["method"], ["svd_aupd"])
         for method, _ in SVD_IMPROVEMENT_METHODS:
             grid = default_parameter_grids("improved", improvement_method=method)["svd"]
             selected, parameters = svd_search_grid(grid)
             self.assertEqual(selected, method)
             self.assertEqual(parameters["method"], [method])
             self.assertIn("regularization", parameters)
+            if method == "svd_aupd":
+                self.assertEqual(parameters["factors"], default_parameter_grids()["svd"]["factors"])
+                for name in ("drift_window_days", "drift_kappa", "drift_smoothing"):
+                    self.assertIn(name, parameters)
             self.assertNotIn("genre_alpha", parameters)
         with self.assertRaisesRegex(ValueError, "exactly one"):
-            svd_search_grid({"method": ["svd_plus_plus", "svd_plus_plus_genre"]})
+            svd_search_grid({"method": ["svd_aupd", "svd_plus_plus_genre"]})
 
     def test_runner_reports_only_the_selected_option_and_refits_with_selected_epochs(self):
         splits = split_data(sample_ratings())
@@ -163,7 +197,7 @@ class SVDProtocolTests(unittest.TestCase):
             return original(model, ratings, movies)
 
         with patch.object(SVDImproved, "fit", record_fit):
-            result = run_experiment(splits, None, {"svd": grid}, variant="improved",
+            result = run_experiment(splits, sample_movies(), {"svd": grid}, variant="improved",
                                     algorithms=["svd"], refit_train_validation=True)
         options = result["improvement_options"]["svd"]
         self.assertEqual([option["id"] for option in options], [method])
@@ -198,9 +232,9 @@ class SVDProtocolTests(unittest.TestCase):
     def test_test_targets_do_not_affect_model_selection(self):
         splits = split_data(sample_ratings())
         grid = {"svd": {"factors": [2], "epochs": [2]}}
-        first = run_experiment(splits, None, grid, variant="improved", algorithms=["svd"])
+        first = run_experiment(splits, sample_movies(), grid, variant="improved", algorithms=["svd"])
         splits["test"] = splits["test"].assign(rating=0.5)
-        second = run_experiment(splits, None, grid, variant="improved", algorithms=["svd"])
+        second = run_experiment(splits, sample_movies(), grid, variant="improved", algorithms=["svd"])
         for key in ("best_parameters", "best_iterations", "validation", "cv"):
             self.assertEqual(first[key], second[key])
         self.assertNotEqual(first["test"], second["test"])

@@ -16,6 +16,8 @@ class MovieAlgorithm:
 
     supports_early_stopping = False
     iteration_parameter: str | None = None
+    # Full Train scoring is needed for the final learning curve, not every CV fit.
+    record_train_rmse = True
 
     def __init__(self, **parameters):
         self.parameters = parameters

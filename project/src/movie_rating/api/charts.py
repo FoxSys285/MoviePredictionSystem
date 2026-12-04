@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from matplotlib.backends.backend_svg import FigureCanvasSVG
 from matplotlib.figure import Figure
-from matplotlib.ticker import FuncFormatter
+from matplotlib.ticker import FuncFormatter, MaxNLocator
 from pydantic import BaseModel, Field
 
 
@@ -50,9 +50,16 @@ class RatingCount(BaseModel):
     count: int = Field(ge=0, le=1_000_000_000)
 
 
+class LearningCurvePoint(BaseModel):
+    iteration: int = Field(ge=1, le=1_000_000)
+    train_rmse: float | None = Field(default=None, ge=0, le=1_000_000)
+    validation_rmse: float | None = Field(default=None, ge=0, le=1_000_000)
+
+
 class ChartRequest(BaseModel):
     kind: Literal[
         "experiment_metrics", "parameter_curve", "genre_counts", "rating_distribution",
+        "learning_curve",
     ]
     theme: Literal["dark", "light"] = "dark"
     language: Literal["vi", "en"] = "vi"
@@ -65,6 +72,9 @@ class ChartRequest(BaseModel):
     genres: list[GenreCount] = Field(default_factory=list, max_length=20)
     ratings: list[RatingCount] = Field(default_factory=list, max_length=20)
     count_label: str = Field(default="", max_length=80)
+    history: list[LearningCurvePoint] = Field(default_factory=list, max_length=20_000)
+    iteration_unit: Literal["epoch", "boosting_round"] = "epoch"
+    best_iteration: int | None = Field(default=None, ge=1, le=1_000_000)
 
 
 router = APIRouter(prefix="/api/v1/charts", tags=["Charts"])
@@ -253,6 +263,58 @@ def _draw_parameter_curve(payload: ChartRequest, colors: dict[str, str]) -> Figu
     return figure
 
 
+def _draw_learning_curve(payload: ChartRequest, colors: dict[str, str]) -> Figure:
+    points = sorted(payload.history, key=lambda point: point.iteration)
+    if not points or not any(
+        point.train_rmse is not None or point.validation_rmse is not None for point in points
+    ):
+        raise ValueError("Learning curves require saved Train or Validation RMSE values.")
+    if len({point.iteration for point in points}) != len(points):
+        raise ValueError("Learning curve iterations must be unique.")
+    figure = _figure(payload.width, 350)
+    axes = figure.add_subplot(1, 1, 1)
+    _style_axes(axes, colors)
+    for metric, label, color, linestyle in (
+        ("train_rmse", "Train", colors["test"], "-"),
+        ("validation_rmse", "Validation", colors["validation"], (0, (5, 3))),
+    ):
+        values = [getattr(point, metric) for point in points]
+        if any(value is not None for value in values):
+            axes.plot(
+                [point.iteration for point in points],
+                [float("nan") if value is None else value for value in values],
+                label=label, color=color, linestyle=linestyle, linewidth=2,
+                marker="o" if len(points) <= 40 else None, markersize=3, zorder=3,
+            )
+    selected = next((point for point in points
+                     if point.iteration == payload.best_iteration), None)
+    if selected is not None and selected.validation_rmse is not None:
+        label = ("Điểm dừng đã chọn" if payload.language == "vi" else "Selected checkpoint")
+        axes.axvline(selected.iteration, color=colors["muted"], linestyle=":",
+                     linewidth=1.5, label=f"{label}: {selected.iteration}", zorder=2)
+        axes.scatter([selected.iteration], [selected.validation_rmse],
+                     color=colors["validation"], s=40, zorder=4)
+    if payload.iteration_unit == "boosting_round":
+        axis_label = "Vòng boosting" if payload.language == "vi" else "Boosting round"
+    else:
+        axis_label = "Epoch"
+    axes.set_xlabel(axis_label, labelpad=10)
+    axes.set_ylabel("RMSE", labelpad=10)
+    axes.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=6))
+    axes.yaxis.set_major_formatter(FuncFormatter(
+        lambda value, _position: _format_tick(value, payload.language)
+    ))
+    axes.grid(True, color=colors["grid"], linewidth=0.8, alpha=0.85)
+    axes.set_axisbelow(True)
+    axes.margins(x=0.04, y=0.12)
+    axes.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02),
+                ncol=1 if payload.width < 520 else 3, frameon=False,
+                labelcolor=colors["muted"], fontsize=9)
+    figure.subplots_adjust(left=0.21 if payload.width < 520 else 0.12,
+                           right=0.97, top=0.76 if payload.width < 520 else 0.85, bottom=0.18)
+    return figure
+
+
 def _draw_genre_counts(payload: ChartRequest, colors: dict[str, str]) -> Figure:
     if not payload.genres:
         raise ValueError("Genre charts require at least one category.")
@@ -324,6 +386,7 @@ def _render(payload: ChartRequest) -> str:
     drawers = {
         "experiment_metrics": _draw_experiment_metrics,
         "parameter_curve": _draw_parameter_curve,
+        "learning_curve": _draw_learning_curve,
         "genre_counts": _draw_genre_counts,
         "rating_distribution": _draw_rating_distribution,
     }

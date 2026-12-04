@@ -45,7 +45,7 @@ class ColabMonitorTests(unittest.TestCase):
             (worker / "events.jsonl").write_text(json.dumps({
                 "time": "today", "message": "epoch 2/15"}) + "\n")
             page = render_progress(root, "batch")
-            for value in ("SVD++ + Genre Embeddings", "Cải tiến", "search:svd", "37%", "fits_completed",
+            for value in ("SVD++ with Genre Embeddings", "Cải tiến", "search:svd", "37%", "fits_completed",
                           "epoch 2/15", "fit &lt;script&gt;"):
                 self.assertIn(value, page)
             self.assertNotIn("fit <script>", page)

@@ -1,7 +1,7 @@
 # Cài đặt thuật toán thực nghiệm
 
 Bốn thuật toán có triển khai `baseline.py`. SVD có thêm `improved.py`
-cho SVD++ và SVD++ + Genre Embeddings.
+cho SVD-AUPD và SVD++ with Genre Embeddings.
 
 | Thư mục | Thư viện sử dụng |
 |---|---|
@@ -14,7 +14,7 @@ cho SVD++ và SVD++ + Genre Embeddings.
 |---|---|---|
 | Linear Regression | StandardScaler + OLS trên thống kê lịch sử | — |
 | XGBoost | Histogram boosting trên thống kê lịch sử | — |
-| SVD | Global mean + bias user/phim + tích nhân tố ẩn, học SGD | SVD++ và SVD++ + Genre Embeddings |
+| SVD | Global mean + bias user/phim + tích nhân tố ẩn, học SGD | SVD-AUPD và SVD++ with Genre Embeddings |
 | NCF | Embedding user/phim + MLP, MSE/AdamW | — |
 
 Đánh giá hiệu quả từng biến thể bằng Validation/Test. Thống kê đặc trưng được
@@ -81,10 +81,17 @@ Train. Với biến thể thể loại, `validation_alpha_curve` lưu điểm l�
 `alpha`; biểu đồ này dùng RMSE/MAE trên Validation theo giao thức per-user. Lượt
 cũ chưa lưu các đường này cần chạy lại SVD để hiển thị.
 
-- `method="svd_plus_plus"`: dự đoán `μ + b_u + b_i + q_i · (p_u +
-  |N(u)|^(-1/2) Σ y_j)`. `N(u)` là tập phim duy nhất trong Train của mỗi fold;
-  Validation/Test không bổ sung lịch sử. Một hệ số `regularization` phạt cả bias,
-  nhân tố ẩn và vector ngầm. User mới dự đoán bằng `μ + b_i`; phim mới giữ `μ + b_u`.
+- `method="svd_aupd"` (**SVD-AUPD**): dự đoán `μ + b_u + b_i + p_u · q_i + beta * x_ui(t)`.
+  `x_ui(t)` là drift thể loại ngắn hạn/dài hạn, nhân trọng số `n_short/(n_short+kappa)`,
+  rồi lấy trung bình theo thể loại của phim cần dự đoán. Hồ sơ làm trơn về điểm dài hạn;
+  không có lịch sử gần đây, user mới hoặc thiếu metadata thì phần drift bằng 0.
+  Mỗi dòng chỉ dùng rating trong tập fit có timestamp nhỏ hơn dòng đó; không cập nhật
+  lịch sử bằng Validation/Test lúc chấm điểm. Refit dựng lại hồ sơ trên Train + Validation.
+  Grid dùng factors `[16,32]`, regularization `[0.02,0.05]`, cửa sổ `[30,90,180]` ngày,
+  kappa `[5,20]`, smoothing `5`, trần 20 epoch: 24 tổ hợp và 120 fit CV.
+  Kết quả lưu `drift.validation_fit` và `drift.refit` gồm beta, hệ số hồ sơ và số rating
+  có drift khác 0. CPU dùng SGD từng rating; CUDA dùng mini-batch, gradient beta lấy trung bình.
+  Chi tiết ở [thiết kế SVD-AUPD](../../../docs/svd-aupd.md).
 - `method="svd_plus_plus_genre"`: dự đoán `μ + b_u + b_i +
   (p_u + |N(u)|^(-1/2) Σ y_j) · (q_i + α mean(z_g, g ∈ G(i)))`. Embedding thể
   loại học từ sai số rating, được regularize như nhân tố ẩn. Chỉ các thể loại có
@@ -92,7 +99,7 @@ cũ chưa lưu các đường này cần chạy lại SVD để hiển thị.
   cho phim chưa có rating. Với phim không có thể loại đã học, phần bổ sung bằng 0.
   User mới vẫn chỉ dùng global mean và bias phim.
 
-Lưới mặc định dò `factors` và `regularization` bằng 5-fold CV trên Train với
+Riêng Genre Embeddings, lưới mặc định dò `factors` và `regularization` bằng 5-fold CV trên Train với
 `genre_alpha=0.5` cố định. Sau đó huấn luyện lại các ứng viên `genre_alpha` 0.1,
 0.25, 0.5 và 1.0 trên Train; mỗi ứng viên chọn epoch bằng early stopping trên
 Validation. Trọng số thể loại được chọn theo RMSE trên Validation 15%, hòa thì
@@ -186,6 +193,23 @@ Train/Validation và early stopping vẫn dùng dữ liệu gốc, còn toàn b�
 chỉ được chấm ở cuối. Hàm chưa học ensemble.
 ## Chạy và xem kết quả
 
+Trong phần **Biểu đồ**, mỗi mô hình SVD cơ sở/cải tiến và NCF có biểu đồ Matplotlib gồm
+Train RMSE và Validation RMSE sau mỗi epoch; XGBoost dùng từng vòng boosting.
+Đường dọc đánh dấu checkpoint đã chọn bằng Validation. Linear Regression không
+có đường theo epoch. Kết quả lưu lịch sử tại `learning_curves[algorithm]`, riêng
+phương án SVD cải tiến còn lưu `learning_curve` trong kết quả phương án.
+
+SVD/NCF tính Train RMSE bằng một lượt suy luận sau khi cập nhật xong epoch,
+không dùng `online_train_rmse`/`online_train_mse` thay thế. Phép đo được chia
+batch để giới hạn bộ nhớ và chỉ bật ở lần fit dùng Validation bên ngoài, không
+tăng chi phí chấm toàn bộ Train trong các fold CV. Việc đo này làm tăng thời
+gian của lần fit ngoài CV. XGBoost ghi RMSE trên đặc trưng fit, trước khi clip
+dự đoán; Validation vẫn là eval set cuối cùng để early stopping giữ nguyên.
+
+Lịch sử này được giữ trước khi refit Train + Validation; không dùng lịch sử refit
+để thay thế hay đưa Test vào biểu đồ. Lượt cũ thiếu lịch sử sẽ có thông báo yêu
+cầu chạy lại, hoặc chỉ vẽ Validation nếu đó là đường duy nhất đã lưu.
+
 Trong `project`, chạy:
 
 ```powershell
@@ -213,8 +237,8 @@ vì không tách được lịch sử, phạm vi mẫu/toàn bộ và hash của
 
 Chạy `run_project.bat`, mở **Thực nghiệm → So sánh và đánh giá kết quả thực nghiệm**
 để đọc RMSE/MAE/R² và tải JSON. Trong **Mô hình cơ sở**, chọn các thuật toán và
-nhấn **Chạy thực nghiệm**. Trong **Mô hình cải tiến**, chọn SVD++ hoặc
-SVD++ + Genre Embeddings để tạo một lượt chạy riêng.
+nhấn **Chạy thực nghiệm**. Trong **Mô hình cải tiến**, chọn SVD-AUPD hoặc
+SVD++ with Genre Embeddings để tạo một lượt chạy riêng.
 Ở mô hình cơ sở có thể chấm trên Test 15% gốc hoặc chọn **Test trên bộ dữ liệu mới**
 và tải CSV. CSV cần cột `userId`, `movieId`, `rating` với ID cùng hệ quy chiếu
 MovieLens; không cần chiếm 15% dữ liệu. File chỉ được dùng ở bước chấm cuối.
@@ -230,7 +254,7 @@ lịch sử của user mà không vượt quá giới hạn.
 `POST /api/v1/experiments/runs` nhận `variant`, danh sách `algorithms`,
 `sample_size` (`"250k"` hoặc `"all"`), `seed` và `refit_85`. Với phiên bản
 `improved`, gửi `algorithms: ["svd"]` và một `improvement_method` là
-`svd_plus_plus` (mặc định) hoặc `svd_plus_plus_genre`. Trường `max_users`
+`svd_aupd` (mặc định) hoặc `svd_plus_plus_genre`. Trường `max_users`
 (10–5.000, mặc định 1.000) vẫn được hỗ trợ cho các client cũ khi không gửi
 `sample_size`.
 Mỗi mục chỉ có một lượt đang chạy; gửi lại cùng cấu hình trả lượt hiện tại.
@@ -247,7 +271,7 @@ hoàn thành và các giai đoạn sau CV, không ước tính thời gian còn 
 Bộ chia đã lưu được dùng lại nếu seed, phạm vi mẫu, giao thức chia và fingerprint nguồn vẫn khớp.
 CLI hỗ trợ `--algorithms linear xgboost svd ncf` để giới hạn thuật toán cơ sở.
 `--variant improved` chạy một phương án. Dùng `--improvement-method svd_plus_plus_genre`
-để chọn biến thể embedding thể loại. Mặc định là `svd_plus_plus`. Khi dùng
+để chọn biến thể embedding thể loại. Mặc định là `svd_aupd`. Khi dùng
 `--variant both`, CLI chạy các mô hình cơ sở trong danh sách có `svd` rồi
 chạy phương án cải tiến đã chọn.
 

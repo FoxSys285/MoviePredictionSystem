@@ -25,8 +25,8 @@ const algorithms = [
 ] as const;
 
 const svdImprovementOptions = [
-  { id: "svd_plus_plus",
-    description: "Bổ sung vector phản hồi ngầm từ tập phim user đã đánh giá trong Train, chuẩn hóa bằng căn bậc hai số phim. Chỉ sự xuất hiện của phim được dùng trong thành phần này; điểm rating vẫn dùng để học mô hình. User mới dùng trung bình chung và bias phim." },
+  { id: "svd_aupd",
+    description: "Adaptive User Preference Drift: hiệu chỉnh rating SVD theo chênh lệch sở thích thể loại dài hạn và gần đây. Mức ảnh hưởng phụ thuộc số rating gần đây; hồ sơ chỉ dùng lịch sử trước thời điểm dự đoán trong tập fit." },
   { id: "svd_plus_plus_genre",
     description: "Thêm trung bình embedding của các thể loại phim vào vector phim. Mỗi embedding được học từ sai số rating trên Train; trọng số alpha được chọn bằng Validation. Phim mới trong lịch sử rating vẫn dùng được embedding thể loại từ metadata." },
 ] as const;
@@ -38,7 +38,7 @@ function savedImprovementMethod(): SvdMethod {
     const saved = localStorage.getItem(improvementStorageKey);
     if (isSvdMethod(saved)) return saved;
   } catch { /* The selector also works without browser storage. */ }
-  return "svd_plus_plus";
+  return "svd_aupd";
 }
 
 type ModelSection = "baseline" | "improved";

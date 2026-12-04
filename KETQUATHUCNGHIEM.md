@@ -36,8 +36,8 @@ Kết quả tham chiếu:
 
 | Phương án | Trạng thái |
 |---|---|
-| SVD++ | Chưa có kết quả trong bảng |
-| SVD++ + Genre Embeddings | Chưa có kết quả trong bảng |
+| SVD-AUPD | Chưa có kết quả trong bảng |
+| SVD++ with Genre Embeddings | Chưa có kết quả trong bảng |
 
 ## 3. Kết quả cải tiến từ cấu hình trước đây
 

@@ -57,28 +57,23 @@ Các phần dưới mô tả cơ chế đang có trong `project/src/movie_rating
 
 SVD cơ sở trong dự án là phân rã nhân tố học bằng SGD trên các rating quan sát, với $\hat r_{ui}=\mu+b_u+b_i+p_u^\top q_i$. Không thực hiện phân rã đầy đủ một ma trận đã điền các ô thiếu bằng 0.
 
-##### SVD++
+##### SVD-AUPD
 
-Danh sách phim người dùng từng chấm cung cấp tín hiệu về sở thích. SVD++ cộng các vector phản hồi ngầm của những phim trong lịch sử vào vector riêng của người dùng:
+SVD with Adaptive User Preference Drift hiệu chỉnh dự đoán theo drift thể loại dài hạn/gần đây.
+Trọng số thích ứng phụ thuộc số rating gần đây; hệ số đóng góp beta được học trên Train.
+Hồ sơ chỉ dùng lịch sử trong tập fit với timestamp nhỏ hơn dòng cần dự đoán.
+GridSearchCV chọn cửa sổ 30/90/180 ngày và kappa 5/20; smoothing cố định 5.
+Giữ factors 16/32, regularization 0.02/0.05, trần 20 epoch như SVD cơ sở.
+Validation chọn checkpoint; refit tính lại hồ sơ trên Train + Validation trước Test.
+Chi tiết công thức, giới hạn, backend và kiểm chứng ở [SVD-AUPD](project/docs/svd-aupd.md).
 
-$$
-\hat r_{ui}=\mu+b_u+b_i+
-\left(p_u+\frac{1}{\sqrt{|N(u)|}}\sum_{j\in N(u)}y_j\right)^\top q_i
-$$
-
-$N(u)$ là tập phim phân biệt người dùng đã chấm trong dữ liệu huấn luyện, còn $y_j$ là vector phản hồi ngầm của phim $j$. Việc một phim có mặt trong $N(u)$ là tín hiệu ngầm. Giá trị điểm chấm vẫn là mục tiêu huấn luyện. Với người dùng mới, dự đoán dùng mức trung bình toàn cục và bias của phim nếu đã học. [Koren, 2008](https://www.cs.cornell.edu/courses/cs6241/2020sp/readings/Koren-2008-Factorization.pdf)
-
-Trong code, $N(u)$ được cố định từ **toàn bộ tập fit hiện tại**, nên có thể chứa chính phim đang được dùng làm mục tiêu huấn luyện. Các tương tác và nhãn của tập giữ lại nằm ngoài $N(u)$. Hệ số $1/\sqrt{|N(u)|}$ điều chỉnh độ lớn tổng vector theo độ dài lịch sử; việc đã chấm một phim không đồng nghĩa người dùng thích phim đó.
-
-**Giả thuyết.** Lịch sử phim đã chấm có thể giúp biểu diễn sở thích tốt hơn và giảm sai số so với SVD cơ sở.
-
-**Cách kiểm chứng.** So sánh SVD và SVD++ trên cùng các fold và cùng phạm vi số nhân tố. Báo cáo RMSE/MAE toàn bộ, sai số theo nhóm người dùng có ít hoặc nhiều lượt chấm và thời gian huấn luyện.
-
-**Giới hạn.** SVD++ thêm vector $y_j$, nên tốn bộ nhớ và thời gian hơn SVD; chưa có cách học biểu diễn cá nhân hóa cho user mới hoặc phim mới, nên dùng trung bình và các bias đã biết để dự phòng. Lưới hiện tại của SVD cơ sở là 16/32 nhân tố, còn cải tiến là 32/64; để tách tác dụng của kiến trúc cần chạy cùng lưới, hoặc ít nhất đối chiếu tại 32 nhân tố. So sánh hai cấu hình tốt nhất từ lưới mặc định phải ghi rõ khác biệt ngân sách này.
-
-##### SVD++ + Genre Embeddings
+##### SVD++ with Genre Embeddings
 
 Giữ vector người dùng của SVD++ và thêm một vector dùng chung cho mỗi thể loại vào biểu diễn phim. Ví dụ, phim thuộc cả *Action* và *Sci-Fi* nhận thêm trung bình của hai vector tương ứng. Nhờ vậy, phim ít lượt chấm có thể tận dụng tín hiệu từ các phim cùng thể loại. Đây là biến thể lai của dự án, tham khảo ý tưởng embedding metadata của [Kula, 2015](https://arxiv.org/abs/1507.08439), không phải triển khai nguyên bản LightFM.
+
+Trong công thức dưới, $N(u)$ là tập phim phân biệt user đã đánh giá trong tập fit,
+còn $y_j$ là vector phản hồi ngầm của phim. Sự xuất hiện trong lịch sử không đồng
+nghĩa user thích phim đó; rating vẫn là mục tiêu học. Lịch sử không bổ sung từ Test.
 
 $$
 \hat r_{ui}=\mu+b_u+b_i+
@@ -90,14 +85,14 @@ $G(i)$ là tập thể loại của phim có embedding đã học, $z_g$ là vec
 
 **Giả thuyết.** Embedding thể loại có thể giảm sai số cho phim ít hoặc chưa có lượt chấm trong dữ liệu huấn luyện.
 
-**Cách kiểm chứng.** Dùng giao thức `per_user_temporal`: sắp rating theo thời gian riêng trong từng user rồi chia 70% Train, 15% Validation và 15% Test, không gộp mọi user theo một mốc thời gian chung. Dò `factors` và `regularization` bằng 5-fold CV trên Train, sau đó thử $\alpha \in \{0.1, 0.25, 0.5, 1.0\}$ trên Validation. Chọn theo RMSE Validation, hòa thì ưu tiên MAE; mỗi ứng viên tự chọn số epoch bằng early stopping. So sánh với SVD++ gốc. Báo cáo RMSE, MAE và số lượt chấm trên toàn bộ Test, đồng thời tách nhóm phim chưa có, ít hoặc nhiều lượt chấm trong lịch sử fit cuối cùng. [Giao thức thực nghiệm](project/src/movie_rating/experiments/README.md#phân-tích-sai-số-theo-nhóm)
+**Cách kiểm chứng.** Dùng giao thức `per_user_temporal`: sắp rating theo thời gian riêng trong từng user rồi chia 70% Train, 15% Validation và 15% Test, không gộp mọi user theo một mốc thời gian chung. Dò `factors` và `regularization` bằng 5-fold CV trên Train, sau đó thử $\alpha \in \{0.1, 0.25, 0.5, 1.0\}$ trên Validation. Chọn theo RMSE Validation, hòa thì ưu tiên MAE; mỗi ứng viên tự chọn số epoch bằng early stopping. So sánh với SVD cơ sở và SVD-AUPD; để tách riêng tác dụng metadata cần một thực nghiệm đối chứng SVD++ thuần bổ sung. Báo cáo RMSE, MAE và số lượt chấm trên toàn bộ Test, đồng thời tách nhóm phim chưa có, ít hoặc nhiều lượt chấm trong lịch sử fit cuối cùng. [Giao thức thực nghiệm](project/src/movie_rating/experiments/README.md#phân-tích-sai-số-theo-nhóm)
 
-**Lưu ý triển khai.** Trong CV, `genre_alpha` giữ ở mặc định 0.5; vòng thử bốn trọng số chỉ diễn ra sau CV. Có thể đề xuất thêm $\alpha=0$ để kiểm tra việc tắt phần thể loại, nhưng vòng chọn Validation hiện yêu cầu trọng số dương; SVD++ gốc là phương án đối chứng đang có. Embedding thể loại chỉ học từ phim đã có rating trong tập fit. Phim mới chỉ hưởng lợi khi có metadata thuộc các thể loại đã học và user đã có biểu diễn sở thích; nếu cả user lẫn phim đều mới thì dự đoán trở về $\mu$. Chưa có cơ chế suy ra sở thích cho user hoàn toàn mới.
+**Lưu ý triển khai.** Trong CV, `genre_alpha` giữ ở mặc định 0.5; vòng thử bốn trọng số chỉ diễn ra sau CV. Có thể đề xuất thêm $\alpha=0$ để kiểm tra việc tắt phần thể loại, nhưng vòng chọn Validation hiện yêu cầu trọng số dương; SVD++ thuần không còn là lựa chọn độc lập trên giao diện. Lưới factors của phương án này là `[32,64]`, khác SVD cơ sở `[16,32]`; cần đối chiếu tại cùng factors hoặc ghi rõ khác biệt ngân sách. Embedding thể loại chỉ học từ phim đã có rating trong tập fit. Phim mới chỉ hưởng lợi khi có metadata thuộc các thể loại đã học và user đã có biểu diễn sở thích; nếu cả user lẫn phim đều mới thì dự đoán trở về $\mu$. Chưa có cơ chế suy ra sở thích cho user hoàn toàn mới.
 
 ### Cách đọc kết quả và trạng thái thực nghiệm
 
-- Mỗi lượt thực nghiệm cải tiến chạy một phương án, **SVD++** hoặc **SVD++ + Genre Embeddings**.
-- Bảng thực nghiệm ghi kết quả 25M của các mô hình cơ sở và các lần cải tiến trước đây. Hai biến thể SVD++ chưa có kết quả 25M trong bảng. [Kết quả thực nghiệm](KETQUATHUCNGHIEM.md)
+- Mỗi lượt thực nghiệm cải tiến chạy một phương án, **SVD-AUPD** hoặc **SVD++ with Genre Embeddings**.
+- Bảng thực nghiệm ghi kết quả 25M của các mô hình cơ sở và các lần cải tiến trước đây. Hai phương án cải tiến hiện tại chưa có kết quả 25M trong bảng. [Kết quả thực nghiệm](KETQUATHUCNGHIEM.md)
 - Để quy mức cải thiện cho một thành phần, cần giữ chung dữ liệu, fold, đặc trưng còn lại, ngân sách dò và phạm vi refit. Cần ghi rõ số nhân tố khi đối chiếu SVD cơ sở với hai phương án SVD cải tiến. Các lần chạy bổ sung được đề xuất ở trên chưa phải tùy chọn độc lập sẵn có trên giao diện.
 - Báo cáo RMSE/MAE tổng thể, số dòng và sai số từng nhóm dựa trên **lịch sử fit**: user ít/nhiều lượt chấm, phim chưa có/ít/nhiều lượt chấm, nhóm năm phát hành. Không dùng số lượt chấm trong Test để đặt nhóm. Khi refit Train + Validation, nhóm được tính lại theo lịch sử gộp; phim mới ở Validation có thể đã trở thành phim có lịch sử khi chấm Test.
 - Lưu siêu tham số CV, số cây/epoch thực tế, đường học, seed, thời gian tìm kiếm/fit/refit và chế độ CPU/GPU. Với chênh lệch nhỏ, nên chạy thêm seed hoặc ước lượng độ bất định theo user; một kết quả đơn lẻ chưa đủ kết luận mô hình tốt hơn ổn định.

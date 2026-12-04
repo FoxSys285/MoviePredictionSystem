@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiResourceUrl } from "../lib/api";
 import { usePreferences } from "../lib/preferences";
+import type { LearningCurvePoint, TrainingHistoryPoint } from "../lib/learning-curves";
 
 export type ChartMetricValues = { rmse: number; mae: number; r2?: number | null };
 export type ChartMetricRow = {
   key: string;
   label: string;
   trainRmse?: number | null;
+  learningCurve?: TrainingHistoryPoint[];
+  bestIteration?: number;
+  iterationUnit?: "epoch" | "boosting_round";
   validation: ChartMetricValues;
   test: ChartMetricValues;
 };
@@ -18,6 +22,8 @@ export type MatplotlibChartRequest =
   | { kind: "experiment_metrics"; metric: "rmse" | "mae"; rows: ChartMetricRow[] }
   | { kind: "parameter_curve"; metric: "rmse" | "mae"; parameter: "alpha" | "factors";
       axis_label: string; series: ParameterSeries[] }
+  | { kind: "learning_curve"; history: LearningCurvePoint[];
+      iteration_unit: "epoch" | "boosting_round"; best_iteration?: number }
   | { kind: "genre_counts"; genres: { name: string; count: number }[]; count_label: string }
   | { kind: "rating_distribution"; ratings: { rating: number; count: number }[]; count_label: string };
 

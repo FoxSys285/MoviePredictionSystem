@@ -249,6 +249,9 @@ html[data-theme="light"] .experiment-best-badge { color: #16713d; }
 .experiment-result-table-toolbar { display: flex; justify-content: flex-end; }
 .experiment-result-table-toolbar .button[aria-expanded="true"] { border-color: var(--red); }
 .experiment-charts { display: grid; gap: 24px; }
+.experiment-learning-curves { margin-top: 28px; }
+.experiment-learning-curves > h3 { margin: 0 0 8px; font-size: 18px; }
+.experiment-learning-curves > p { margin: 0 0 20px; color: var(--muted); line-height: 1.6; }
 .experiment-chart { margin: 0; padding: 24px; border: 1px solid #293340; border-radius: 6px; background: #101923; }
 .experiment-chart h3 { margin: 0; font-size: 18px; font-weight: 600; }
 .experiment-chart figcaption p { margin-top: 6px; color: var(--muted); font-size: 13px; }

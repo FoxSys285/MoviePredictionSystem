@@ -298,7 +298,7 @@ def main():
     run.add_argument("--algorithms", nargs="+", choices=ALGORITHM_IDS, required=True)
     run.add_argument("--variant", choices=["baseline", "improved", "both"], default="both")
     run.add_argument("--improvement-method", choices=SVD_METHOD_NAMES,
-                     help="One method for improved or both (default: svd_plus_plus)")
+                     help="One method for improved or both (default: svd_aupd)")
     run.add_argument("--sample-size", choices=["250k", "all"], default="250k")
     run.add_argument("--seed", type=int, default=42)
     run.add_argument("--no-refit-85", action="store_true")

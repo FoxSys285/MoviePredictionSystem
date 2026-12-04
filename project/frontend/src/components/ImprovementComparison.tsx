@@ -1,31 +1,26 @@
 import { usePreferences } from "../lib/preferences";
-import { rankedImprovementOptions, type ImprovementOptionResult } from "../lib/experiment-comparison";
+import { improvementMethod, rankedImprovementOptions, SVD_METHOD_NAMES, type ImprovementOptionResult, type SvdMethod } from "../lib/experiment-comparison";
 import type { ExperimentChartRow } from "./ExperimentCharts";
 import { ExperimentMetricsTable } from "./ExperimentMetricsTable";
 import { ExperimentAlphaCharts } from "./ExperimentAlphaCharts";
 
-export function ImprovementComparison({ mode, options, baselines, loading, historyRunCount,
-  showSourceSize }: {
+export function ImprovementComparison({ mode, options, baselines, loading, historyRunCount }: {
   mode: "options" | "best";
   options?: ImprovementOptionResult[];
   baselines: ExperimentChartRow[];
   loading: boolean;
   historyRunCount: number;
-  showSourceSize: boolean;
 }) {
-  const { t, language } = usePreferences();
-  const locale = language === "vi" ? "vi-VN" : "en-US";
+  const { t } = usePreferences();
   const candidates = rankedImprovementOptions(options);
   const visibleOptions = mode === "best" ? candidates.slice(0, 1) : candidates;
   const rows: ExperimentChartRow[] = [...baselines, ...visibleOptions.map((option) => {
-    const alpha = option.alpha == null ? "" : ` · alpha=${option.alpha.toLocaleString(locale)}`;
-    const run = option.run_name || option.run_id;
-    const size = showSourceSize && option.included_ratings
-      ? ` · ${option.included_ratings.toLocaleString(locale)} ${t("Lượt đánh giá")}` : "";
     return {
       key: option.id,
-      label: `${option.name}${alpha}${run ? ` · ${run.slice(0, 48)}` : ""}${size}`,
+      label: SVD_METHOD_NAMES[improvementMethod(option.id) as SvdMethod],
       trainRmse: option.train_rmse,
+      learningCurve: option.learning_curve, bestIteration: option.best_iterations,
+      iterationUnit: "epoch" as const,
       validation: option.validation, test: option.test,
     };
   })];

@@ -22,7 +22,7 @@ class StartExperiment(BaseModel):
     sample_size: Literal["250k", "all"] | None = None
     seed: int = Field(42, ge=0, le=2**32 - 1)
     refit_85: bool = False
-    improvement_method: Literal["svd_plus_plus", "svd_plus_plus_genre"] | None = None
+    improvement_method: Literal["svd_aupd", "svd_plus_plus_genre"] | None = None
 
     @field_validator("algorithms")
     @classmethod
@@ -35,7 +35,7 @@ class StartExperiment(BaseModel):
     @classmethod
     def improved_supports_svd_only(cls, values, info):
         if info.data.get("variant") == "improved" and set(values) != {"svd"}:
-            raise ValueError("Chỉ hỗ trợ cải tiến SVD++ và SVD++ + Genre Embeddings.")
+            raise ValueError("Chỉ hỗ trợ SVD-AUPD và SVD++ with Genre Embeddings.")
         return values
 
 
@@ -88,6 +88,12 @@ def experiment_router(settings):
                 train_rmse = (variant.get("train_rmse") or {}).get(model)
                 if train_rmse is not None:
                     scores["train_rmse"] = train_rmse
+                curve = (variant.get("learning_curves") or {}).get(model)
+                if curve:
+                    scores["learning_curve"] = curve
+                best_iteration = (variant.get("best_iterations") or {}).get(model)
+                if best_iteration is not None:
+                    scores["best_iterations"] = best_iteration
                 return scores
             return None
 
@@ -161,7 +167,8 @@ def experiment_router(settings):
                     item["train_rmse"] = option["train_rmse"]
                 for key in ("alpha", "factor_curve", "validation_alpha_curve",
                             "validation_selection", "alpha_selection", "search_seconds",
-                            "validation_seconds", "refit_seconds"):
+                            "validation_seconds", "refit_seconds", "learning_curve",
+                            "best_iterations", "drift"):
                     if key in option:
                         item[key] = option[key]
                 options.append(item)

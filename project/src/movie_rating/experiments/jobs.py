@@ -223,7 +223,7 @@ class ExperimentJobs:
                 or len(algorithms) != len(set(algorithms)) or set(algorithms) - set(ALGORITHM_IDS)):
             raise ValueError("Chọn phiên bản và ít nhất một thuật toán hợp lệ.")
         if variant == "improved" and set(algorithms) != {"svd"}:
-            raise ValueError("Chỉ hỗ trợ cải tiến SVD++ và SVD++ + Genre Embeddings.")
+            raise ValueError("Chỉ hỗ trợ SVD-AUPD và SVD++ with Genre Embeddings.")
         if external_test_file is not None and variant != "baseline":
             raise ValueError("CSV Test độc lập chỉ hỗ trợ thí nghiệm thuật toán cơ sở.")
         test_data_source = "independent_csv" if external_test_file is not None else "original_split"

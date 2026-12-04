@@ -1,7 +1,29 @@
-"""Compiled SGD kernels for implicit-feedback SVD++."""
+"""Compiled SGD kernels for adaptive preference drift and implicit-feedback SVD++."""
 
 import numpy as np
 from numba import njit
+
+
+@njit(cache=True)
+def adaptive_drift_epoch(users, items, values, drift, order, p, q, bu, bi, beta,
+                          mean, rate, regularization, drift_regularization):
+    """SVD SGD with a learned, regularized coefficient for past-only genre drift."""
+    squared_error = 0.0
+    for row in order:
+        u, i = users[row], items[row]
+        prediction = mean + bu[u] + bi[i] + beta[0] * drift[row]
+        for f in range(p.shape[1]):
+            prediction += p[u, f] * q[i, f]
+        error = values[row] - prediction
+        squared_error += error * error
+        bu[u] += rate * (error - regularization * bu[u])
+        bi[i] += rate * (error - regularization * bi[i])
+        for f in range(p.shape[1]):
+            old_p, old_q = p[u, f], q[i, f]
+            p[u, f] += rate * (error * old_q - regularization * old_p)
+            q[i, f] += rate * (error * old_p - regularization * old_q)
+        beta[0] += rate * (error * drift[row] - drift_regularization * beta[0])
+    return squared_error / len(values)
 
 
 @njit(cache=True)

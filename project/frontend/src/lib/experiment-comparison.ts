@@ -1,8 +1,10 @@
+import type { TrainingHistoryPoint } from "./learning-curves";
+
 const SPLIT_STRATEGY = "per_user_temporal";
 export const EXPERIMENT_SPLIT_LABEL = "Theo từng user · 70/15/15";
 export const SVD_METHOD_NAMES = {
-  svd_plus_plus: "SVD++",
-  svd_plus_plus_genre: "SVD++ + Genre Embeddings",
+  svd_aupd: "SVD-AUPD",
+  svd_plus_plus_genre: "SVD++ with Genre Embeddings",
 } as const;
 export type SvdMethod = keyof typeof SVD_METHOD_NAMES;
 
@@ -40,6 +42,8 @@ export type ImprovementOptionResult = {
   factor_curve?: { factors: number; rmse: number; mae: number }[];
   parameters?: Record<string, unknown>;
   best_iterations?: number;
+  learning_curve?: TrainingHistoryPoint[];
+  drift?: { validation_fit: Record<string, number>; refit?: Record<string, number> };
 };
 // Only explicit option results from the selected run belong here. Legacy flat
 // "improved" metrics do not identify a user-configured improvement option.
@@ -68,7 +72,9 @@ export function rankedImprovementOptions(options: ImprovementOptionResult[] = []
       || !validMetrics(option.validation) || !validMetrics(option.test) || seen.has(option.id)) return false;
     seen.add(option.id);
     return true;
-  }).sort((left, right) => selectionMetrics(left).rmse - selectionMetrics(right).rmse
+  }).map((option) => ({
+    ...option, name: SVD_METHOD_NAMES[improvementMethod(option.id) as SvdMethod],
+  })).sort((left, right) => selectionMetrics(left).rmse - selectionMetrics(right).rmse
     || selectionMetrics(left).mae - selectionMetrics(right).mae
     || left.id.localeCompare(right.id, "en"));
 }
