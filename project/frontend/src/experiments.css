@@ -136,6 +136,9 @@ html[data-theme="light"] .experiment-improvement-empty { border-color: #dbe1e7; 
 .experiment-algorithm-picker:disabled input { cursor: default; }
 .experiment-runner { margin-top: 28px; padding-top: 28px; border-top: 1px solid #293340; }
 .experiment-run-settings { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); align-items: end; gap: 16px 24px; margin-bottom: 20px; }
+.experiment-device-picker { display: grid; gap: 8px; min-width: 0; font-size: 14px; }
+.experiment-device-picker small { color: var(--muted); font-size: 13px; }
+.experiment-run-settings .experiment-refit-option { grid-column: 1 / -1; }
 .experiment-refit-option { display: flex; align-items: center; gap: 10px; min-height: 46px; color: var(--muted); font-size: 14px; line-height: 1.6; cursor: pointer; }
 .experiment-refit-option input { width: 18px; height: 18px; flex: 0 0 auto; margin: 0; accent-color: var(--red); }
 .experiment-refit-option input:disabled { cursor: default; }

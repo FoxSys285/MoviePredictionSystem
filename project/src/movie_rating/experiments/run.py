@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import numpy as np
 import pandas as pd
+from movie_rating.experiments.devices import DEVICE_CHOICES, check_device_available, device_parameter_grids
 
 from movie_rating.experiments import (
     ALGORITHM_IDS,
@@ -104,6 +105,8 @@ def main():
     parser.add_argument("--improvement-method", choices=SVD_METHOD_NAMES,
                         help="One method for improved or both (default: svd_aupd)")
     parser.add_argument("--refit-85", action="store_true")
+    parser.add_argument("--device", choices=DEVICE_CHOICES, default="auto",
+                        help="Execution backend for SVD/NCF/XGBoost; Linear Regression uses CPU")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--run-id")
     parser.add_argument("--prepared-from", help="Reuse the exact saved splits of an earlier run")
@@ -137,6 +140,7 @@ def main():
                 or job["algorithms"] != algorithms
                 or job.get("sample_size") != args.sample_size
                 or job.get("refit_85", False) != args.refit_85
+                or job.get("device", "auto") != args.device
                 or queued_method != improvement_method
                 or job.get("split_strategy", SPLIT_STRATEGY) != SPLIT_STRATEGY):
             parser.error("Queued job does not match this request")
@@ -144,7 +148,7 @@ def main():
         folder.mkdir(parents=True, exist_ok=False)
         job = {"id": run_id, "created_at": datetime.now(UTC).isoformat(),
                "name": experiment_run_name(
-                   args.variant, algorithms, args.sample_size, improvement_method)
+                   args.variant, algorithms, args.sample_size, improvement_method, args.device)
                or run_id}
     test_data_source = job.get("test_data_source", "original_split")
     if test_data_source not in {"original_split", "independent_csv"}:
@@ -156,7 +160,7 @@ def main():
     job.update(status="running", stage="data", progress=0, variant=args.variant,
                max_users=args.max_users if args.sample_size is None else None,
                sample_size=args.sample_size, seed=args.seed, algorithms=algorithms,
-               refit_85=args.refit_85, split_strategy=SPLIT_STRATEGY,
+               refit_85=args.refit_85, device=args.device, split_strategy=SPLIT_STRATEGY,
                test_data_source=test_data_source,
                started_at=datetime.now(UTC).isoformat(),
                pid=os.getpid(), message="Preparing dataset")
@@ -206,6 +210,8 @@ def main():
         write_json(folder / "job.json", job)
         data = folder / "data"
         data.mkdir(exist_ok=True)
+        report("data", f"Requested training device: {args.device}")
+        check_device_available(args.device, algorithms)
         independent_test = None
         independent_test_metadata = None
         if test_data_source == "independent_csv":
@@ -287,7 +293,8 @@ def main():
         for variant in variants:
             method = improvement_method if variant == "improved" else None
             available_grids = default_parameter_grids(variant, improvement_method=method)
-            grids[variant] = {name: available_grids[name] for name in algorithms_by_variant[variant]}
+            grids[variant] = device_parameter_grids(
+                {name: available_grids[name] for name in algorithms_by_variant[variant]}, args.device)
         for index, variant in enumerate(variants):
             for parameters in grids[variant].values():
                 parameters["seed"] = [args.seed]
@@ -301,7 +308,7 @@ def main():
                 )
         # Freeze both variants' grids before either variant accesses Test.
         configuration = {
-            "grids": grids, "refit_85": args.refit_85,
+            "grids": grids, "refit_85": args.refit_85, "device": args.device,
             "split_strategy": SPLIT_STRATEGY,
             "test_data_source": test_data_source,
         }

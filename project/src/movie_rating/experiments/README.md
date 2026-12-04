@@ -33,6 +33,26 @@ CUDA cập nhật theo mini-batch để tận dụng GPU; kết quả có thể 
 cách cập nhật theo mini-batch thay cho SGD tuần tự. Tiến trình fit ghi thiết bị
 đang dùng.
 
+## Chọn CPU hoặc GPU
+
+Trong phần chạy thực nghiệm, chọn **Thiết bị huấn luyện**: **Tự động**, **CPU** hoặc
+**GPU (CUDA)** trước khi chạy. Lựa chọn được giữ xuyên suốt CV, Validation và refit.
+SVD cơ sở, SVD-AUPD, SVD++ with Genre Embeddings, NCF và XGBoost nhận lựa chọn này;
+Linear Regression và hai mô hình đối chứng luôn dùng CPU. Chọn CUDA khi không có
+GPU tương thích sẽ báo lỗi, không tự chuyển sang CPU. Tự động giữ cơ chế dự phòng hiện tại.
+
+CLI local và portable hỗ trợ `--device auto|cpu|cuda`. Ví dụ:
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m movie_rating.experiments.run --variant improved --improvement-method svd_aupd --sample-size 250k --device cpu --refit-85
+```
+
+`job.json` và `configuration.json` lưu thiết bị yêu cầu; `variants.<variant>.devices`
+trong kết quả lưu thiết bị thực tế của từng thuật toán. Giao diện kết quả hiển thị cả hai.
+Lịch sử so sánh phân nhóm theo thiết bị SVD thực tế; lượt cũ thiếu thông tin thiết bị
+được giữ trong nhóm `auto`, không tự suy đoán CPU/CUDA. CPU và CUDA dùng cách cập nhật
+khác nhau nên khi đối chiếu thời gian cần báo cáo cả sai số, không kỳ vọng kết quả giống hệt.
+
 ## Giao diện cài đặt
 
 - `fit(ratings, movies=None)`: học từ rating Train và thông tin phim nếu cần.

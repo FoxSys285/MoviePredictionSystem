@@ -22,6 +22,7 @@ class StartExperiment(BaseModel):
     sample_size: Literal["250k", "all"] | None = None
     seed: int = Field(42, ge=0, le=2**32 - 1)
     refit_85: bool = False
+    device: Literal["auto", "cpu", "cuda"] = "auto"
     improvement_method: Literal["svd_aupd", "svd_plus_plus_genre"] | None = None
 
     @field_validator("algorithms")
@@ -75,6 +76,7 @@ def experiment_router(settings):
                 scope.get("sample_sha256") or job["id"],
                 scope.get("test_sha256") or job["id"],
                 bool(job.get("refit_85", protocol.get("refit_train_validation", False))),
+                (variant.get("devices") or {}).get("svd", job.get("device", "auto")),
             )
 
         def saved_scores(variant, model, scope):
@@ -144,6 +146,7 @@ def experiment_router(settings):
                 selected_group = group
                 comparison_scope = {
                     "split_strategy": SPLIT_STRATEGY, "refit_85": group[2],
+                    "device": group[3],
                     "test_sha256": scope.get("test_sha256"),
                     "test_ratings": scope.get("test_ratings"),
                     "included_ratings": scope.get("included_ratings"),
@@ -199,6 +202,7 @@ def experiment_router(settings):
         sample_size: Literal["250k", "all"] | None = Form(None),
         seed: int = Form(42, ge=0, le=2**32 - 1),
         refit_85: bool = Form(False),
+        device: Literal["auto", "cpu", "cuda"] = Form("auto"),
         test_file: UploadFile = File(...),
     ):
         check_origin(request)
@@ -211,6 +215,7 @@ def experiment_router(settings):
             return jobs.start(
                 variant="baseline", algorithms=algorithms, max_users=max_users,
                 sample_size=sample_size, seed=seed, refit_85=refit_85,
+                device=device,
                 external_test_file=test_file.file, external_test_filename=filename,
             )
         except ValueError as error:

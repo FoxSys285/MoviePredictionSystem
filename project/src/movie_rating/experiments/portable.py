@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
+from movie_rating.experiments.devices import DEVICE_CHOICES, validate_device
 
 from movie_rating.experiments import (
     ALGORITHM_IDS,
@@ -181,8 +182,9 @@ def import_run(archive_path, root):
 
 
 def run_colab(dataset, artifacts, algorithms, variant="both", sample_size="250k", seed=42,
-              refit_85=True, *, run_id=None, prepared_from=None, improvement_method=None):
+              refit_85=True, *, run_id=None, prepared_from=None, improvement_method=None, device="auto"):
     """Run the existing CLI with persistent logs and local temporary feature buffers."""
+    validate_device(device)
     if variant not in {"baseline", "improved", "both"}:
         raise ValueError(f"Unknown experiment variant: {variant}")
     requested = set(algorithms)
@@ -213,6 +215,7 @@ def run_colab(dataset, artifacts, algorithms, variant="both", sample_size="250k"
         "created_at": datetime.now(UTC).isoformat(), "variant": variant,
         "algorithms": algorithms, "sample_size": sample_size, "seed": seed,
         "refit_85": refit_85, "split_strategy": SPLIT_STRATEGY,
+        "device": device,
         "message": "Starting Colab worker",
     }
     if improvement_method is not None:
@@ -233,7 +236,7 @@ def run_colab(dataset, artifacts, algorithms, variant="both", sample_size="250k"
     })
     command = [sys.executable, "-u", "-m", "movie_rating.experiments.run", "--queued",
                "--run-id", run_id, "--variant", variant, "--sample-size", sample_size,
-               "--seed", str(seed), "--algorithms", *algorithms]
+               "--seed", str(seed), "--device", device, "--algorithms", *algorithms]
     if improvement_method is not None:
         command += ["--improvement-method", improvement_method]
     if refit_85:
@@ -302,6 +305,7 @@ def main():
     run.add_argument("--sample-size", choices=["250k", "all"], default="250k")
     run.add_argument("--seed", type=int, default=42)
     run.add_argument("--no-refit-85", action="store_true")
+    run.add_argument("--device", choices=DEVICE_CHOICES, default="auto")
     run.add_argument("--run-id")
     run.add_argument("--prepared-from")
     args = parser.parse_args()
@@ -318,7 +322,7 @@ def main():
             run_colab(args.dataset, args.artifacts, args.algorithms, args.variant, args.sample_size,
                       args.seed, not args.no_refit_85,
                       run_id=args.run_id, prepared_from=args.prepared_from,
-                      improvement_method=args.improvement_method)
+                      improvement_method=args.improvement_method, device=args.device)
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as error:
         parser.exit(1, f"{error}\n")
 

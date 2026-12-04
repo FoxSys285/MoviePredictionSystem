@@ -6,8 +6,8 @@ import { usePreferences } from "../lib/preferences";
 import type { ExperimentChartRow } from "./ExperimentCharts";
 import type { TrainingHistoryPoint } from "../lib/learning-curves";
 import {
-  currentExperimentJob, EXPERIMENT_SPLIT_LABEL, rankedImprovementOptions, SVD_METHOD_NAMES,
-  type ExperimentMetrics, type ImprovementOptionResults, type SvdMethod,
+  currentExperimentJob, executionDeviceName, EXPERIMENT_SPLIT_LABEL, rankedImprovementOptions, SVD_METHOD_NAMES,
+  type ExecutionDevice, type ExperimentMetrics, type ImprovementOptionResults, type SvdMethod,
 } from "../lib/experiment-comparison";
 import { ExperimentMetricsTable } from "./ExperimentMetricsTable";
 import { ImprovementComparison } from "./ImprovementComparison";
@@ -40,6 +40,7 @@ type Job = {
   variant?: "baseline" | "improved" | "both";
   algorithms?: string[];
   improvement_method?: SvdMethod;
+  device?: ExecutionDevice;
   sample_size?: "250k" | "all" | null;
   status: "queued" | "running" | "completed" | "failed";
   progress: number;
@@ -58,6 +59,7 @@ const runStatusLabels: Record<Job["status"], string> = {
   failed: "Chạy thất bại",
 };
 type VariantResult = {
+  devices?: Record<string, string>;
   improvement_options?: ImprovementOptionResults;
   cohort_metrics?: { test?: { groups?: { movie_history?: Record<string, CohortMetrics> } } };
   train_rmse?: Record<string, number>;
@@ -82,7 +84,7 @@ type ComparisonHistory = {
     validation: Metrics; test: Metrics; included_ratings?: number | null;
     train_rmse?: number | null;
   }>>;
-  comparison_scope?: { refit_85: boolean } | null;
+  comparison_scope?: { refit_85: boolean; device?: string } | null;
 };
 
 const names: Record<string, string> = {
@@ -308,6 +310,9 @@ export function ExperimentResults() {
         <p><strong>{t(scope.mode === "sampled_users" ? "Kết quả trên mẫu người dùng" : "Toàn bộ dữ liệu")}</strong></p>
         <p>{number(scope.included_users)} {t("Người dùng")} · {number(scope.included_ratings)} {t("Lượt đánh giá")}</p>
         <p>{t("Nguồn dữ liệu")}: {number(scope.source_users)} {t("Người dùng")} · {number(scope.source_ratings)} {t("Lượt đánh giá")}</p>
+        <p>{t("Thiết bị yêu cầu")}: {t(executionDeviceName(run.job.device || "auto"))}</p>
+        {reference?.devices && <p>{t("Thiết bị thực tế")}: {Object.entries(reference.devices)
+          .map(([algorithm, actual]) => `${names[algorithm] || algorithm}: ${t(executionDeviceName(actual))}`).join(" · ")}</p>}
         <p>{t("Chia theo thời gian trong từng user.")} · {t(run.job.refit_85
             ? "Đã refit trên Train + Validation 85%." : "Fit cuối dùng Train 70%.")}</p>
         {scope.test_evaluation && <p className="experiment-test-evaluation-source">
@@ -382,6 +387,7 @@ export function ExperimentResults() {
         historyComparison.comparison_scope.refit_85
           ? "Các mô hình được refit trên Train + Validation 85%."
           : "Các mô hình chỉ fit trên Train 70%.")}
+      {historyComparison.comparison_scope.device && ` · ${t("Thiết bị huấn luyện")}: ${t(executionDeviceName(historyComparison.comparison_scope.device))}`}
     </p>}
     {mode !== "overview" && !error && <ImprovementComparison mode={mode}
       options={historyComparison?.options.svd}

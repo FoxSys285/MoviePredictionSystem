@@ -1,6 +1,11 @@
 import type { TrainingHistoryPoint } from "./learning-curves";
 
 const SPLIT_STRATEGY = "per_user_temporal";
+export const EXECUTION_DEVICE_NAMES = { auto: "Tự động", cpu: "CPU", cuda: "GPU (CUDA)" } as const;
+export type ExecutionDevice = keyof typeof EXECUTION_DEVICE_NAMES;
+export function executionDeviceName(device: string) {
+  return EXECUTION_DEVICE_NAMES[device.split(":")[0] as ExecutionDevice] || device;
+}
 export const EXPERIMENT_SPLIT_LABEL = "Theo từng user · 70/15/15";
 export const SVD_METHOD_NAMES = {
   svd_aupd: "SVD-AUPD",

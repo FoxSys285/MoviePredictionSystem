@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Clock3, Download, Play } from "lucide-react";
+import { ChevronDown, Clock3, Download, Play } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, apiResourceUrl, ApiError } from "../lib/api";
 import {
-  currentExperimentJob, EXPERIMENT_SPLIT_LABEL, SVD_METHOD_NAMES, type SvdMethod,
+  currentExperimentJob, EXECUTION_DEVICE_NAMES, executionDeviceName, EXPERIMENT_SPLIT_LABEL,
+  SVD_METHOD_NAMES, type ExecutionDevice, type SvdMethod,
 } from "../lib/experiment-comparison";
 import { usePreferences } from "../lib/preferences";
 
@@ -15,6 +16,7 @@ type Job = {
   progress: number; stage: string; message: string; created_at: string; completed_at?: string;
   algorithms?: string[];
   improvement_method?: SvdMethod;
+  device?: ExecutionDevice;
   current_variant?: Variant;
   sample_size?: SampleSize | null;
   test_data_source?: TestDataSource;
@@ -44,6 +46,13 @@ function remember(variant: Variant, id: string) {
 function savedRefit85() {
   try { return localStorage.getItem("movie-experiment-refit-85") !== "false"; } catch { return true; }
 }
+function savedDevice(variant: Variant): ExecutionDevice {
+  try {
+    const value = localStorage.getItem(`movie-experiment-device-${variant}`);
+    if (value && Object.prototype.hasOwnProperty.call(EXECUTION_DEVICE_NAMES, value)) return value as ExecutionDevice;
+  } catch { /* Device selection also works without browser storage. */ }
+  return "auto";
+}
 function duration(milliseconds: number) {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
@@ -64,6 +73,7 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, improvementM
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [refit85, setRefit85] = useState(savedRefit85);
+  const [device, setDevice] = useState<ExecutionDevice>(() => savedDevice(variant));
   const [now, setNow] = useState(Date.now());
   const logElement = useRef<HTMLDivElement>(null);
   const followLog = useRef(true);
@@ -152,10 +162,11 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, improvementM
         form.append("sample_size", sampleSize);
         form.append("seed", "42");
         form.append("refit_85", String(refit85));
+        form.append("device", device);
         form.append("test_file", testFile!);
         return form;
       })() : JSON.stringify({ variant, algorithms, sample_size: sampleSize, seed: 42,
-        refit_85: refit85, improvement_method: improvementMethod });
+        refit_85: refit85, improvement_method: improvementMethod, device });
       const data = await api<Job>(independentCsvTest ? "/experiments/runs/independent-test" : "/experiments/runs", {
         method: "POST", body,
       });
@@ -187,6 +198,22 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, improvementM
         <dt>{t("Cách chia dữ liệu")}</dt>
         <dd>{t(EXPERIMENT_SPLIT_LABEL)}</dd>
       </dl>
+      <label className="experiment-device-picker">
+        <span>{t("Thiết bị huấn luyện")}</span>
+        <div className="experiment-sample-select">
+          <select value={active(job) ? job?.device || "auto" : device} disabled={busy}
+            onChange={(event) => {
+              const next = event.target.value as ExecutionDevice;
+              setDevice(next);
+              try { localStorage.setItem(`movie-experiment-device-${variant}`, next); } catch { /* Optional preference. */ }
+            }}>
+            {Object.entries(EXECUTION_DEVICE_NAMES).map(([value, label]) =>
+              <option key={value} value={value}>{t(label)}</option>)}
+          </select>
+          <ChevronDown size={19} aria-hidden="true" />
+        </div>
+        {algorithms.includes("linear") && <small>{t("Linear Regression luôn chạy CPU.")}</small>}
+      </label>
       <label className="experiment-refit-option">
         <input type="checkbox" checked={refit85} disabled={busy}
           onChange={(event) => {
@@ -213,7 +240,8 @@ export function ExperimentRunner({ variant, sampleSize, algorithms, improvementM
         <div>
           <strong role="status">{t(job ? phases[phase] || phase : "Đang khởi động thực nghiệm")}{algorithmName ? ` · ${algorithmName}` : ""}</strong>
           {job && <small>{job.name || job.id}{!runMethod && job.algorithms?.length
-            ? ` · ${job.algorithms.map((id) => names[id] || id).join(", ")}` : ""}</small>}
+            ? ` · ${job.algorithms.map((id) => names[id] || id).join(", ")}` : ""}
+            {` · ${t(executionDeviceName(job.device || "auto"))}`}</small>}
         </div>
         <span className="experiment-run-clock"><Clock3 size={17} aria-hidden="true" />
           <span>{t("Thời gian")}</span><output aria-label={t("Thời gian thực nghiệm")}>{duration(elapsed)}</output>

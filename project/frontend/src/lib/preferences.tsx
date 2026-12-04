@@ -4,6 +4,11 @@ export type Language = "vi" | "en";
 export type Theme = "dark" | "light";
 
 const translations: Record<string, string> = {
+  "Thiết bị huấn luyện": "Training device",
+  "Thiết bị yêu cầu": "Requested device",
+  "Thiết bị thực tế": "Actual device",
+  "Tự động": "Automatic",
+  "Linear Regression luôn chạy CPU.": "Linear Regression always runs on CPU.",
   "RMSE trong quá trình huấn luyện": "RMSE during training",
   "Train và Validation được đánh giá sau mỗi epoch hoặc vòng boosting. Đường dọc đánh dấu điểm dừng đã chọn trước khi refit.": "Train and Validation are evaluated after each epoch or boosting round. The vertical line marks the selected checkpoint before refitting.",
   "RMSE XGBoost được tính trên các đặc trưng huấn luyện và trước khi giới hạn dự đoán về thang 0,5–5.": "XGBoost RMSE uses the fitting features and predictions before clipping to the 0.5–5 rating range.",

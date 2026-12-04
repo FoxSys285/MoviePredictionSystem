@@ -14,6 +14,7 @@ from threading import Lock
 from uuid import uuid4
 
 import psutil
+from movie_rating.experiments.devices import validate_device
 
 from movie_rating.experiments import (
     ALGORITHM_IDS,
@@ -52,7 +53,7 @@ def _upload_fingerprint(source):
     return digest.hexdigest(), size
 
 
-def experiment_run_name(variant, algorithms, sample_size, improvement_method=None):
+def experiment_run_name(variant, algorithms, sample_size, improvement_method=None, device="auto"):
     """Build a readable display name while keeping run IDs safe for filesystem paths."""
     if variant not in {"baseline", "improved"} or sample_size not in {"250k", "all"}:
         return None
@@ -66,7 +67,8 @@ def experiment_run_name(variant, algorithms, sample_size, improvement_method=Non
         method = resolve_improvement_method(variant, improvement_method)
         prefix = f"Improved_{SVD_METHOD_NAMES[method]}"
 
-    return f"{prefix}_{sample_name}_User_{timestamp}"
+    suffix = "" if device == "auto" else f"_{device.upper()}"
+    return f"{prefix}_{sample_name}_User_{timestamp}{suffix}"
 
 
 def write_json(path, value):
@@ -217,8 +219,9 @@ class ExperimentJobs:
 
     def start(self, *, variant, algorithms, max_users=1000, sample_size=None, seed=42,
               refit_85=False, improvement_method=None, external_test_file=None,
-              external_test_filename=None):
+              external_test_filename=None, device="auto"):
         """Allow one active worker per variant and reuse identical active requests."""
+        validate_device(device)
         if (variant not in {"baseline", "improved"} or not algorithms
                 or len(algorithms) != len(set(algorithms)) or set(algorithms) - set(ALGORITHM_IDS)):
             raise ValueError("Chọn phiên bản và ít nhất một thuật toán hợp lệ.")
@@ -248,6 +251,7 @@ class ExperimentJobs:
                         and (sample_size is not None or active.get("max_users") == max_users)
                         and active.get("seed") == seed
                         and active.get("refit_85", False) == refit_85
+                        and active.get("device", "auto") == device
                         and active.get("improvement_method") == improvement_method
                         and active.get("test_data_source", "original_split") == test_data_source
                         and active.get("external_test_sha256") == external_test_sha256
@@ -262,7 +266,7 @@ class ExperimentJobs:
             run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S-") + uuid4().hex[:8]
             folder = self.root / run_id
             folder.mkdir(parents=True, exist_ok=False)
-            run_name = (experiment_run_name(variant, algorithms, sample_size, improvement_method)
+            run_name = (experiment_run_name(variant, algorithms, sample_size, improvement_method, device)
                         or run_id)
             if test_data_source == "independent_csv":
                 run_name += "_IndependentTest"
@@ -270,6 +274,7 @@ class ExperimentJobs:
                    "name": run_name,
                    "max_users": max_users if sample_size is None else None,
                    "sample_size": sample_size, "seed": seed, "refit_85": refit_85,
+                   "device": device,
                    "test_data_source": test_data_source,
                    "split_strategy": SPLIT_STRATEGY,
                    "status": "queued", "stage": "queued", "progress": 0,
@@ -288,7 +293,7 @@ class ExperimentJobs:
             append_event(folder, "queued", job["message"])
             command = [sys.executable, "-B", "-X", "utf8", "-m",
                        "movie_rating.experiments.run", "--variant", variant,
-                       "--seed", str(seed),
+                       "--seed", str(seed), "--device", device,
                        "--run-id", run_id, "--queued"]
             if sample_size is None:
                 command += ["--max-users", str(max_users)]
