@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix
 
-from movie_rating.experiments import DEFAULT_SVD_METHOD, SVD_GENRE_METHOD, SVD_IMPROVEMENT_METHODS
+from movie_rating.experiments import DEFAULT_SVD_METHOD, SVD_GENRE_METHOD
 from movie_rating.experiments.algorithms.base import finite_number
 from movie_rating.experiments.algorithms.svd.baseline import SVDBaseline
 from movie_rating.experiments.algorithms.svd.drift import PreferenceDrift
@@ -28,7 +28,7 @@ class SVDImproved(SVDBaseline):
 
     def _initialize_extra(self, ratings, users, items, values, rng, movies=None):
         options = self.options_
-        methods = {method for method, _ in SVD_IMPROVEMENT_METHODS}
+        methods = {DEFAULT_SVD_METHOD, SVD_GENRE_METHOD}
         if options["method"] not in methods:
             raise ValueError(f"method must be one of {sorted(methods)}.")
         if options["method"] == DEFAULT_SVD_METHOD:

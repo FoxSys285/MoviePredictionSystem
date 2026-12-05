@@ -4,6 +4,8 @@ export type Language = "vi" | "en";
 export type Theme = "dark" | "light";
 
 const translations: Record<string, string> = {
+  "{algorithm} gợi ý theo User {id} có nhiều mẫu huấn luyện nhất ({samples} mẫu). Hồ sơ của bạn có {count}/{minimum} phim đã đánh giá phù hợp với mô hình.": "{algorithm} uses User {id}, who has the most training samples ({samples}). Your profile has {count}/{minimum} rated movies known to this model.",
+  "Đang chuẩn bị mô hình và dự đoán phim cho bạn. Lần đầu sử dụng có thể mất thêm thời gian.": "Preparing the model and predicting movies for you. First use may take longer.",
   "RMSE Train và Validation qua 5 fold": "Train and Validation RMSE across 5 folds",
   "Mỗi fold có hai cột của cấu hình được chọn bởi CV trên tập Train, trước bước chọn mô hình bằng Validation và refit. RMSE càng thấp càng tốt.": "Each fold compares the configuration selected by CV on Train, before model selection on Validation and refitting. Lower RMSE is better.",
   "Validation cao hơn Train rõ rệt và lặp lại ở nhiều fold là dấu hiệu có thể overfitting. Cần xem thêm learning curve; không có ngưỡng chênh lệch cố định.": "Validation substantially exceeding Train across multiple folds can indicate overfitting. Also inspect the learning curve; there is no universal gap threshold.",
@@ -26,7 +28,7 @@ const translations: Record<string, string> = {
   "Mỗi lượt chạy một phương án.": "Each run trains one option.",
   "So sánh các phương án SVD cải tiến": "Compare SVD improvement options",
   "Phương án SVD cải tiến tốt nhất": "Best SVD improvement option",
-  "Lượt này chưa có kết quả SVD-AUPD hoặc SVD++ with Genre Embeddings.": "This run has no results for SVD-AUPD or SVD++ with Genre Embeddings.",
+  "Lượt này chưa có kết quả mô hình SVD cải tiến.": "This run has no results for an improved SVD model.",
   "Rating được xếp theo thời gian trong từng user rồi chia theo tỷ lệ mục tiêu 70/15/15. Các rating cùng thời điểm của một user luôn nằm trong cùng một tập.": "Ratings are ordered by time for each user and split using a 70/15/15 target. Ratings from the same user at the same time stay in the same split.",
   "Chấm điểm các phim đã xem để nhận gợi ý sát với sở thích hơn.": "Rate movies you have watched for recommendations closer to your taste.",
   "Ẩn/hiện {name}": "Show/hide {name}",
@@ -38,12 +40,13 @@ const translations: Record<string, string> = {
   "Lượt này chưa lưu điểm CV theo số nhân tố. Chạy lại SVD để hiển thị biểu đồ đường.": "This run has no saved CV scores by factor count. Run SVD again to display line charts.",
   "SVD-AUPD": "SVD-AUPD",
   "SVD++ with Genre Embeddings": "SVD++ with Genre Embeddings",
-  "Thêm trung bình embedding của các thể loại phim vào vector phim. Mỗi embedding được học từ sai số rating trên Train; trọng số alpha được chọn bằng Validation. Phim mới trong lịch sử rating vẫn dùng được embedding thể loại từ metadata.": "Add the mean embedding of a movie's genres to its item vector. Genre embeddings learn from Train rating errors; Validation selects their alpha weight. Unrated movies can still use genre metadata embeddings.",
+  "Kết hợp embedding thể loại với vector tag của phim. TF-IDF và Truncated SVD nén cụm tag xuống 16 chiều. Mỗi lượt fit chỉ dùng tag trước mốc thời gian của tập học.": "Combine genre embeddings with movie tag vectors. TF-IDF and Truncated SVD compress tag phrases to 16 dimensions. Each fit uses tags from before its training cutoff.",
   "Validation RMSE theo alpha": "Validation RMSE by alpha",
   "Validation MAE theo alpha": "Validation MAE by alpha",
   "Chọn theo RMSE Validation dùng trong giao thức; nếu bằng nhau, ưu tiên MAE. Test chỉ dùng để báo cáo.": "Select by the Validation RMSE used by the protocol, breaking ties with MAE. Test is only for reporting.",
   "Alpha được chọn theo RMSE Validation của giao thức; biểu đồ dùng thang log.": "Alpha is selected by the protocol's Validation RMSE; the chart uses a log scale.",
-  "SVD++ with Genre Embeddings · sai số Test theo lịch sử đánh giá phim": "SVD++ with Genre Embeddings · Test error by movie rating history",
+  "Sai số Test theo số lượt đánh giá của phim": "Test error by movie rating count",
+  "Số lượt Test có đặc trưng tag": "Test ratings with tag features",
   "Lịch sử phim trong Train": "Movie history in Train",
   "Số lượt Test": "Test ratings",
   "Chưa từng xuất hiện trong Train": "Unseen in Train",

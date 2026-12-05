@@ -17,7 +17,7 @@ type Series = {
 const COLORS = ["#4f8fbd", "#e5963b", "#59a66b", "#d95757", "#9b6cc2", "#47a89a"];
 const DASH_STYLES = ["solid", "solid", "dashed", "dotted", "solid", "dashed"] as const;
 const OPTION_STYLES: Record<string, number> = {
-  svd_aupd: 1, svd_plus_plus_genre: 2,
+  svd_aupd: 1, svd_plus_plus_genre: 2, svd_genre_tags: 3,
 };
 
 export function ExperimentAlphaCharts({ options, parameter }: {

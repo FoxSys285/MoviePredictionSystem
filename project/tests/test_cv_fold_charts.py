@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from numpy.testing import assert_allclose
 
 from movie_rating.api.charts import ChartRequest, _draw_cv_folds, _palette, router
+from movie_rating.experiments.algorithms.svd.genre_tags import TagFeatureSource
 from movie_rating.experiments.data import make_cv_folds, split_data
 from movie_rating.experiments.evaluation import evaluate_predictions
 from movie_rating.experiments.runner import (
@@ -49,11 +50,16 @@ class FoldScoreTests(unittest.TestCase):
             self.assertAlmostEqual(cv[metric]["train_std"], np.std(values["train"]))
 
     def test_both_improvement_methods_save_fold_scores_before_refit(self):
-        for method in ("svd_aupd", "svd_plus_plus_genre"):
+        tags = TagFeatureSource(pd.DataFrame({
+            "movieId": range(1, 21), "timestamp": [0] * 20,
+            "tag": ["odd" if item % 2 else "even" for item in range(1, 21)],
+        }))
+        for method in ("svd_aupd", "svd_genre_tags"):
             with self.subTest(method=method):
                 result = run_experiment(self.splits, self.movies, {"svd": {
                     "method": [method], "factors": [2], "epochs": [1], "device": ["cpu"],
-                }}, variant="improved", algorithms=["svd"], refit_train_validation=True)
+                }}, variant="improved", algorithms=["svd"], refit_train_validation=True,
+                    tag_source=tags)
                 option, = result["improvement_options"]["svd"]
                 self.assertEqual(option["cv"], result["cv"]["svd"])
                 for metric in ("rmse", "mae"):

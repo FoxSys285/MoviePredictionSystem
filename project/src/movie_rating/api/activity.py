@@ -8,7 +8,7 @@ from movie_rating.api.accounts import check_origin
 from movie_rating.services.accounts import AccountStore
 from movie_rating.services.catalog import CatalogService, movie_records
 from movie_rating.services.recommendations import RecommendationService
-from movie_rating.settings import Algorithm, Settings
+from movie_rating.settings import RecommendationAlgorithm, Settings
 
 
 class RatingRequest(BaseModel):
@@ -84,7 +84,7 @@ def activity_router(settings: Settings, catalog: CatalogService) -> APIRouter:
     @router.get("/recommendations")
     def recommend(
         limit: int = Query(20, ge=1, le=20),
-        algorithm: Algorithm | Literal["auto"] = "auto",
+        algorithm: RecommendationAlgorithm | Literal["auto"] = "auto",
         user=Depends(optional_user),
     ):
         load_catalog()

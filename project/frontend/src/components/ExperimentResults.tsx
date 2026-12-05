@@ -235,7 +235,8 @@ export function ExperimentResults() {
   const stageModel = stage[1] === "svd" && run?.job.improvement_method
     && (run.job.current_variant || run.job.variant) === "improved"
     ? SVD_METHOD_NAMES[run.job.improvement_method] : names[stage[1]];
-  const genreSvdOption = svdOptions.find((option) => option.id === "svd_plus_plus_genre");
+  const genreSvdOption = svdOptions.find((option) =>
+    option.id === "svd_genre_tags" || option.id === "svd_plus_plus_genre");
   const genreMovieHistory = improvedResult?.cohort_metrics?.test?.groups?.movie_history;
   const comparisonBaselines: ExperimentChartRow[] = ["global_mean", "bias_baseline"].flatMap((key) => {
     const metrics = historyComparison?.baselines[key as "global_mean" | "bias_baseline"];
@@ -339,7 +340,7 @@ export function ExperimentResults() {
         </dl>
       </section>}
       {improvedResult && svdOptions.length === 0 && <p role="status">
-        {t("Lượt này chưa có kết quả SVD-AUPD hoặc SVD++ with Genre Embeddings.")}
+        {t("Lượt này chưa có kết quả mô hình SVD cải tiến.")}
       </p>}
       {mode === "overview" && rows.length > 0 && <>
         <ExperimentMetricsTable rows={rows} />
@@ -352,7 +353,11 @@ export function ExperimentResults() {
               option.validation_alpha_curve?.length)} parameter="alpha" />}
         </>}
         {genreSvdOption && genreMovieHistory && <section className="experiment-cohort-results">
-          <h3>{t("SVD++ with Genre Embeddings · sai số Test theo lịch sử đánh giá phim")}</h3>
+          <h3>{genreSvdOption.name} · {t("Sai số Test theo số lượt đánh giá của phim")}</h3>
+          {genreSvdOption.tag_features && <p>
+            {t("Số lượt Test có đặc trưng tag")}{" "}
+            <strong>{number(genreSvdOption.tag_features.test_ratings_with_tags)}</strong>
+          </p>}
           <div className="experiment-result-table-wrap" tabIndex={0}>
             <table className="experiment-result-table">
               <thead><tr><th>{t("Lịch sử phim trong Train")}</th><th>{t("Số lượt Test")}</th>
@@ -382,7 +387,8 @@ export function ExperimentResults() {
           {svdOptions.map((option) => <section key={option.id}>
             <h3>{option.name}</h3>
             <pre>{JSON.stringify({ parameters: option.parameters, best_iterations: option.best_iterations,
-              ...(option.drift ? { drift: option.drift } : {}) }, null, 2)}</pre>
+              ...(option.drift ? { drift: option.drift } : {}),
+              ...(option.tag_features ? { tag_features: option.tag_features } : {}) }, null, 2)}</pre>
           </section>)}
         </details>
       </>}

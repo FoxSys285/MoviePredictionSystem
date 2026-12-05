@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Thread
 
-from movie_rating.experiments import SVD_METHOD_NAMES
+from movie_rating.experiments import SVD_RESULT_METHOD_NAMES
 from movie_rating.experiments.colab_queue import PLAN, pending_stage, stage_key
 
 NAMES = {"linear": "Linear Regression", "xgboost": "XGBoost", "svd": "SVD", "ncf": "NCF"}
@@ -43,7 +43,8 @@ def render_progress(artifacts, batch_id):
         completed += status == "completed"
         progress = 100 if status == "completed" else job.get("progress", 0)
         label = "Cơ sở" if stage["variant"] == "baseline" else "Cải tiến"
-        name = SVD_METHOD_NAMES.get(stage.get("improvement_method"), NAMES[stage["algorithm"]])
+        name = SVD_RESULT_METHOD_NAMES.get(
+            stage.get("improvement_method"), NAMES[stage["algorithm"]])
         rows.append(f"<tr><td>{index}/{len(stages)}</td><td>{label}</td>"
                     f"<td>{escape(name)}</td>"
                     f"<td>{STATUS.get(status, escape(status))}</td>"

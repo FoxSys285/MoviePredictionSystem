@@ -20,6 +20,7 @@ from movie_rating.experiments.devices import DEVICE_CHOICES, validate_device
 from movie_rating.experiments import (
     ALGORITHM_IDS,
     SPLIT_STRATEGY,
+    SVD_GENRE_TAG_METHOD,
     SVD_METHOD_NAMES,
     resolve_improvement_method,
 )
@@ -29,7 +30,7 @@ RUN_FILES = frozenset({
     "job.json", "result.json", "baseline.json", "improved.json", "configuration.json",
     "provenance.json", "environment.json", "events.jsonl", "stdout.log", "stderr.log",
     "error.log", "data/train.parquet", "data/validation.parquet", "data/test.parquet",
-    "data/movies.parquet", "data/independent_test.parquet",
+    "data/movies.parquet", "data/tags.parquet", "data/independent_test.parquet",
 })
 
 
@@ -197,7 +198,10 @@ def run_colab(dataset, artifacts, algorithms, variant="both", sample_size="250k"
     improvement_method = resolve_improvement_method(variant, improvement_method)
     algorithms = [algorithm for algorithm in ALGORITHM_IDS if algorithm in requested]
     dataset, artifacts = dataset.resolve(), artifacts.resolve()
-    for name in ("ratings.csv", "movies.csv"):
+    required = ("ratings.csv", "movies.csv")
+    if improvement_method == SVD_GENRE_TAG_METHOD:
+        required += ("tags.csv",)
+    for name in required:
         if not (dataset / name).is_file():
             raise FileNotFoundError(dataset / name)
     run_id = _run_id(run_id or datetime.now(UTC).strftime("%Y%m%dT%H%M%S-") + uuid4().hex[:8])

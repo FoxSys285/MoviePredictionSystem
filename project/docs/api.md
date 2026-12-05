@@ -8,7 +8,7 @@ Swagger `/docs` cung cấp schema và thử request trực tiếp.
 | GET | `/health` | Trạng thái API, dataset, dữ liệu đã chuẩn bị và mô hình |
 | GET | `/models` | Bốn thuật toán chính và ba thuật toán tham chiếu, cùng trạng thái artifact |
 | GET | `/experiments/runs` | Lịch sử và tiến độ thực nghiệm từ web hoặc CLI |
-| POST | `/experiments/runs` | Khởi chạy worker với `variant`, `algorithms`, `sample_size` hoặc `max_users`, `seed` và `refit_85`. Phiên bản `improved` dùng `algorithms: ["svd"]` và một `improvement_method` là `svd_plus_plus` (mặc định) hoặc `svd_plus_plus_genre`. Chia cố định 70/15/15 theo từng user. |
+| POST | `/experiments/runs` | Khởi chạy worker với `variant`, `algorithms`, `sample_size` hoặc `max_users`, `seed` và `refit_85`. Phiên bản `improved` dùng `algorithms: ["svd"]` và một `improvement_method` là `svd_aupd` (mặc định) hoặc `svd_genre_tags` (cần `tags.csv`). Chia cố định 70/15/15 theo từng user. |
 | POST | `/experiments/runs/independent-test` | Nhận `multipart/form-data` để chạy thuật toán cơ sở trên Test CSV độc lập, sau khi Train/Validation bằng dữ liệu gốc |
 | GET | `/experiments/comparison?sample_size=250k` | So sánh hai phương án SVD cải tiến trên cùng mẫu, cùng các dòng Test và cùng chế độ refit |
 | GET | `/experiments/runs/{run_id}` | Trạng thái và kết quả của một lượt thực nghiệm |

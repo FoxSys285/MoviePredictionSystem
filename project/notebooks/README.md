@@ -13,7 +13,7 @@ Chạy các phần 1–3 để kết nối Drive, xác minh mã nguồn/kết qu
 trường. Cell **4. BẮT ĐẦU CÁC LƯỢT CÒN LẠI** khởi động huấn luyện bằng cờ
 `--resume-only` và cùng `BATCH_ID=ml25m-701515-20261201-01`. Không dùng Run all
 nếu chỉ muốn chuẩn bị. Hàng đợi tiếp tục với các lượt chưa hoàn tất. NCF cơ sở,
-SVD-AUPD và SVD++ with Genre Embeddings có lượt chạy riêng.
+SVD-AUPD và SVD + Genre Embeddings + Compressed Tag Features có lượt chạy riêng.
 
 Mục 6 xuất một ZIP gọn gồm bảng kết quả, log và các gói `runs/<run-id>.zip` không
 kèm dữ liệu 25M, cho cả kết quả cũ và mới. Các gói con có manifest/checksum và
@@ -25,7 +25,8 @@ tính theo số lượt fit và giai đoạn nên có thể giữ nguyên qua nh
 
 Notebook [colab_full25m_queue.ipynb](colab_full25m_queue.ipynb) chạy tuần tự theo thứ tự:
 Linear Regression, XGBoost, SVD và NCF cơ sở, sau đó đến SVD-AUPD và
-SVD++ with Genre Embeddings. Mỗi phương án cải tiến có một lượt chạy và run ID riêng.
+SVD + Genre Embeddings + Compressed Tag Features. Mỗi phương án cải tiến có một
+lượt chạy và run ID riêng.
 Hàng đợi dùng seed 42, chia 70/15/15 theo từng user,
 CV 5 fold, refit 85% và `sample_size=all`.
 
@@ -107,12 +108,12 @@ MyDrive/MoviePredictionSystem/
 ├── colab-source.zip
 └── data/
     ├── ratings.csv
-    └── movies.csv
+    ├── movies.csv
+    └── tags.csv       # Cần cho svd_genre_tags
 ```
 
-Chép hai CSV từ đúng `data/` trên máy. Dataset không nằm trong Git,
-nên clone repo trên Colab sẽ không có các CSV này. Không cần tải tags/links để
-chạy bộ thực nghiệm này.
+Chép các CSV từ đúng `data/` trên máy. Dataset không nằm trong Git nên clone repo
+trên Colab sẽ không có các CSV này. Chỉ phương án `svd_genre_tags` cần `tags.csv`.
 
 ## Chạy trên Colab
 
@@ -122,7 +123,7 @@ chạy bộ thực nghiệm này.
 3. Chạy cell cấu hình, đăng nhập và cấp quyền mount Drive trong trình duyệt.
 4. Mặc định chạy XGBoost, SVD và NCF cơ sở cùng một lượt SVD-AUPD. Notebook dùng
    mẫu 250k, seed 42, chia theo từng user và refit 85%. Đặt
-   `IMPROVEMENT_METHOD = 'svd_plus_plus_genre'` để chạy biến thể embedding thể loại.
+   `IMPROVEMENT_METHOD = 'svd_genre_tags'` để chạy biến thể thể loại và tag.
    Để chạy riêng phương án cải tiến, đặt `VARIANT = 'improved'` và `ALGORITHMS = ['svd']`.
 5. Chạy lần lượt các cell còn lại. Sau mỗi thuật toán, notebook tự xuất một ZIP
    vào `MyDrive/MoviePredictionSystem/exports/`. Cell tải xuống cho chọn từng ZIP.
@@ -159,7 +160,8 @@ Không cần sửa `latest.json` để giao diện tìm thấy lượt được 
 
 Các file được giữ: `job.json`, `result.json`, `baseline.json`/`improved.json`,
 `configuration.json`, `provenance.json`, `environment.json`, `events.jsonl`,
-`stdout.log`, `stderr.log`, `error.log` nếu có, và bốn bảng Parquet trong `data/`.
+`stdout.log`, `stderr.log`, `error.log` nếu có, và các bảng Parquet trong `data/`.
+Lượt thể loại và tag còn lưu `data/tags.parquet` để có thể tái tạo mô hình.
 Giao diện đọc log từ `events.jsonl`; hai log stdout/stderr giữ nguyên trên đĩa.
 Không đóng gói scratch cache hoặc worker PID marker.
 

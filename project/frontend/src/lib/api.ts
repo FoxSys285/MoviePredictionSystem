@@ -42,7 +42,8 @@ export type DemoAccount = { name: string; email: string; password: string;
   dataset_user_id: number; imported_rating_count: number };
 export type DemoAccounts = { accounts: DemoAccount[]; notice: string; source: string };
 export const PRIMARY_ALGORITHMS = ["ridge", "xgboost", "svd", "ncf"] as const;
-export type Algorithm = typeof PRIMARY_ALGORITHMS[number] | "baseline" | "item_knn" | "nmf";
+export const RECOMMENDATION_ALGORITHMS = [...PRIMARY_ALGORITHMS, "svd_aupd", "svd_genre_tags"] as const;
+export type Algorithm = typeof RECOMMENDATION_ALGORITHMS[number] | "baseline" | "item_knn" | "nmf";
 export type Prediction = {
   predicted_rating: number;
   algorithm: Algorithm;
@@ -100,7 +101,12 @@ export type Recommendations = {
   available_algorithms: Algorithm[];
   requested_algorithm: Algorithm | "auto";
   cold_start: boolean;
-  strategy: "community_popularity" | "genre_profile" | "trained_dataset_user" | "profile_fold_in";
+  strategy: "community_popularity" | "genre_profile" | "trained_dataset_user" | "profile_fold_in" | "most_active_user";
+  minimum_history_count: number;
+  known_history_count: number;
+  reference_user_id: number | null;
+  reference_rating_count: number | null;
+  fallback_reason: "no_history" | "insufficient_known_history" | "profile_unavailable" | null;
   profile_type: "personal" | "dataset";
   dataset_user_id: number | null;
 };
@@ -113,5 +119,7 @@ export const ALGORITHM_NAMES: Record<Algorithm, string> = {
   baseline: "Baseline Bias",
   item_knn: "Item-KNN",
   svd: "SVD",
+  svd_aupd: "SVD-AUPD",
+  svd_genre_tags: "SVD + Genre Embeddings + Compressed Tag Features",
   nmf: "NMF",
 };

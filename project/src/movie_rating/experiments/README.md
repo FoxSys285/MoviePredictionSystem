@@ -1,7 +1,8 @@
 # Cài đặt thuật toán thực nghiệm
 
 Bốn thuật toán có triển khai `baseline.py`. SVD có thêm `improved.py`
-cho SVD-AUPD và SVD++ with Genre Embeddings.
+cho SVD-AUPD. Biến thể SVD + Genre Embeddings + Compressed Tag Features nằm trong
+`algorithms/svd/genre_tags.py`.
 
 | Thư mục | Thư viện sử dụng |
 |---|---|
@@ -14,7 +15,7 @@ cho SVD-AUPD và SVD++ with Genre Embeddings.
 |---|---|---|
 | Linear Regression | StandardScaler + OLS trên thống kê lịch sử | — |
 | XGBoost | Histogram boosting trên thống kê lịch sử | — |
-| SVD | Global mean + bias user/phim + tích nhân tố ẩn, học SGD | SVD-AUPD và SVD++ with Genre Embeddings |
+| SVD | Global mean + bias user/phim + tích nhân tố ẩn, học SGD | SVD-AUPD và SVD + Genre Embeddings + Compressed Tag Features |
 | NCF | Embedding user/phim + MLP, MSE/AdamW | — |
 
 Đánh giá hiệu quả từng biến thể bằng Validation/Test. Thống kê đặc trưng được
@@ -37,7 +38,7 @@ cách cập nhật theo mini-batch thay cho SGD tuần tự. Tiến trình fit g
 
 Trong phần chạy thực nghiệm, chọn **Thiết bị huấn luyện**: **Tự động**, **CPU** hoặc
 **GPU (CUDA)** trước khi chạy. Lựa chọn được giữ xuyên suốt CV, Validation và refit.
-SVD cơ sở, SVD-AUPD, SVD++ with Genre Embeddings, NCF và XGBoost nhận lựa chọn này;
+SVD cơ sở, SVD-AUPD, SVD + Genre Embeddings + Compressed Tag Features, NCF và XGBoost nhận lựa chọn này;
 Linear Regression và hai mô hình đối chứng luôn dùng CPU. Chọn CUDA khi không có
 GPU tương thích sẽ báo lỗi, không tự chuyển sang CPU. Tự động giữ cơ chế dự phòng hiện tại.
 
@@ -97,9 +98,8 @@ Refit 85% dùng số epoch đã chốt rồi mới đánh giá Test.
 `improvement_options.svd[].factor_curve` lưu điểm RMSE/MAE CV theo từng số
 nhân tố (`factors`), sắp tăng dần. Ở mỗi số nhân tố, giữ cấu hình có RMSE CV
 thấp nhất và MAE của chính cấu hình đó. Biểu đồ CV theo số nhân tố chỉ dùng điểm
-Train. Với biến thể thể loại, `validation_alpha_curve` lưu điểm lựa chọn theo
-`alpha`; biểu đồ này dùng RMSE/MAE trên Validation theo giao thức per-user. Lượt
-cũ chưa lưu các đường này cần chạy lại SVD để hiển thị.
+Train. Các lượt SVD++ with Genre Embeddings cũ còn đọc được biểu đồ
+`validation_alpha_curve` nếu đã lưu trong kết quả.
 
 - `method="svd_aupd"` (**SVD-AUPD**): dự đoán `μ + b_u + b_i + p_u · q_i + beta * x_ui(t)`.
   `x_ui(t)` là drift thể loại ngắn hạn/dài hạn, nhân trọng số `n_short/(n_short+kappa)`,
@@ -112,31 +112,30 @@ cũ chưa lưu các đường này cần chạy lại SVD để hiển thị.
   Kết quả lưu `drift.validation_fit` và `drift.refit` gồm beta, hệ số hồ sơ và số rating
   có drift khác 0. CPU dùng SGD từng rating; CUDA dùng mini-batch, gradient beta lấy trung bình.
   Chi tiết ở [thiết kế SVD-AUPD](../../../docs/svd-aupd.md).
-- `method="svd_plus_plus_genre"`: dự đoán `μ + b_u + b_i +
-  (p_u + |N(u)|^(-1/2) Σ y_j) · (q_i + α mean(z_g, g ∈ G(i)))`. Embedding thể
-  loại học từ sai số rating, được regularize như nhân tố ẩn. Chỉ các thể loại có
-  phim trong Train mới có embedding; metadata thể loại tĩnh có thể cung cấp vector
-  cho phim chưa có rating. Với phim không có thể loại đã học, phần bổ sung bằng 0.
-  User mới vẫn chỉ dùng global mean và bias phim.
+- `method="svd_genre_tags"` (**SVD + Genre Embeddings + Compressed Tag Features**)
+  dự đoán `μ + b_u + b_i + p_u · (q_i + g_i + W z_i)`. Hai thành phần bổ sung là
+  trung bình embedding thể loại `g_i` và vector tag `z_i` chiếu bằng ma trận `W`.
+  Embedding thể loại và `W` học từ sai số rating. Phim thiếu tag dùng vector tag
+  bằng 0. Phim chưa có rating vẫn có thể dùng metadata cho user đã có trong tập học.
 
-Riêng Genre Embeddings, lưới mặc định dò `factors` và `regularization` bằng 5-fold CV trên Train với
-`genre_alpha=0.5` cố định. Sau đó huấn luyện lại các ứng viên `genre_alpha` 0.1,
-0.25, 0.5 và 1.0 trên Train; mỗi ứng viên chọn epoch bằng early stopping trên
-Validation. Trọng số thể loại được chọn theo RMSE trên Validation 15%, hòa thì
-ưu tiên MAE. Cả hai phương án dùng cùng quy trình chia dữ liệu với các mô hình cơ sở.
+  Mỗi lần fit lấy mốc giữa theo timestamp của tập học. Từ `tags.csv`, giữ nguyên
+  cụm tag, dùng các sự kiện trước mốc và chọn tag xuất hiện ở ít nhất 3 phim đã có
+  rating trong tập học trước mốc. Dùng TF-IDF trên sự hiện diện của tag và
+  Randomized Truncated SVD tối đa 16 chiều. Từ mốc trở đi, tra vector theo phim.
+  Rating trước mốc chỉ dùng ID và thể loại. Cách này dùng một bảng tag cho mỗi
+  fold và không ghép vector vào từng dòng của tập 25M. Nó bỏ qua tag xuất hiện sau
+  mốc, kể cả khi tag đó có thể dùng ở một số thời điểm dự đoán sau này.
+
+  Lưới mặc định thử 16 và 32 nhân tố với L2 cố định 0,02, tối đa 20 epoch.
+  Sau 10 lượt fit CV, Validation chọn số epoch cho một cấu hình. Nếu bật refit
+  85%, dựng lại bảng tag từ tập Train + Validation rồi fit bằng số epoch đã chọn.
+  `tag_features` lưu mốc thời gian, số chiều thực tế, kích thước từ vựng và độ phủ.
 
 `cohort_metrics.test.groups.movie_history` báo số lượt Test và RMSE/MAE cho
 phim chưa có rating trong lịch sử fit, phim có ít rating và phim có nhiều rating.
 Khi refit 85%, các nhóm được tính lại từ Train + Validation. Giao diện kết quả
-hiển thị các nhóm này cho SVD++ kết hợp embedding thể loại.
-
-Backend CPU của SVD++ dùng SGD theo nhóm user, xáo trộn thứ tự user mỗi epoch và
-xáo trộn các rating trong từng nhóm khi khởi tạo. Cập nhật `y_j` được trì hoãn
-bằng phép biến đổi affine tương đương SGD từng rating, tránh duyệt lại toàn bộ
-lịch sử user cho mỗi rating. Backend CUDA dùng cập nhật mini-batch vector hóa.
-Cả hai backend đều tránh dựng ma trận user × phim đặc.
-
-Tham khảo công thức SVD++ ở [Koren, Bell, Volinsky, Matrix Factorization Techniques for Recommender Systems](https://gwern.net/doc/ai/tabular/2009-koren.pdf).
+hiển thị các nhóm này cho mô hình dùng thông tin thể loại. Bản mới dùng SGD trên
+CPU và mini-batch trên CUDA, với các vector metadata được tra theo phim.
 
 Kiểm tra hồi quy số học, dữ liệu Train, early stopping và refit bằng:
 
@@ -258,7 +257,7 @@ vì không tách được lịch sử, phạm vi mẫu/toàn bộ và hash của
 Chạy `run_project.bat`, mở **Thực nghiệm → So sánh và đánh giá kết quả thực nghiệm**
 để đọc RMSE/MAE/R² và tải JSON. Trong **Mô hình cơ sở**, chọn các thuật toán và
 nhấn **Chạy thực nghiệm**. Trong **Mô hình cải tiến**, chọn SVD-AUPD hoặc
-SVD++ with Genre Embeddings để tạo một lượt chạy riêng.
+SVD + Genre Embeddings + Compressed Tag Features để tạo một lượt chạy riêng.
 Ở mô hình cơ sở có thể chấm trên Test 15% gốc hoặc chọn **Test trên bộ dữ liệu mới**
 và tải CSV. CSV cần cột `userId`, `movieId`, `rating` với ID cùng hệ quy chiếu
 MovieLens; không cần chiếm 15% dữ liệu. File chỉ được dùng ở bước chấm cuối.
@@ -274,7 +273,7 @@ lịch sử của user mà không vượt quá giới hạn.
 `POST /api/v1/experiments/runs` nhận `variant`, danh sách `algorithms`,
 `sample_size` (`"250k"` hoặc `"all"`), `seed` và `refit_85`. Với phiên bản
 `improved`, gửi `algorithms: ["svd"]` và một `improvement_method` là
-`svd_aupd` (mặc định) hoặc `svd_plus_plus_genre`. Trường `max_users`
+`svd_aupd` (mặc định) hoặc `svd_genre_tags`. Trường `max_users`
 (10–5.000, mặc định 1.000) vẫn được hỗ trợ cho các client cũ khi không gửi
 `sample_size`.
 Mỗi mục chỉ có một lượt đang chạy; gửi lại cùng cấu hình trả lượt hiện tại.
@@ -290,8 +289,8 @@ Worker chạy riêng, ghi `job.json`, `events.jsonl`, `stdout.log`, `stderr.log`
 hoàn thành và các giai đoạn sau CV, không ước tính thời gian còn lại.
 Bộ chia đã lưu được dùng lại nếu seed, phạm vi mẫu, giao thức chia và fingerprint nguồn vẫn khớp.
 CLI hỗ trợ `--algorithms linear xgboost svd ncf` để giới hạn thuật toán cơ sở.
-`--variant improved` chạy một phương án. Dùng `--improvement-method svd_plus_plus_genre`
-để chọn biến thể embedding thể loại. Mặc định là `svd_aupd`. Khi dùng
+`--variant improved` chạy một phương án. Dùng `--improvement-method svd_genre_tags`
+để chọn biến thể thể loại và tag. Mặc định là `svd_aupd`. Khi dùng
 `--variant both`, CLI chạy các mô hình cơ sở trong danh sách có `svd` rồi
 chạy phương án cải tiến đã chọn.
 

@@ -18,6 +18,7 @@ class RatingModel(ABC):
         movies = movies.astype(np.int32, copy=False)
         values = ratings.rating.to_numpy(dtype=np.float32)
         self.global_mean = float(values.mean())
+        self.user_rating_counts = np.bincount(users, minlength=len(self.user_ids))
         return users, movies, values
 
     def encode_queries(self, user_ids, movie_ids):

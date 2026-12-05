@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 Algorithm = Literal["ridge", "xgboost", "svd", "ncf", "baseline", "item_knn", "nmf"]
+RecommendationAlgorithm = Algorithm | Literal["svd_aupd", "svd_genre_tags", "svd_plus_plus_genre"]
 PRIMARY_ALGORITHMS = ("ridge", "xgboost", "svd", "ncf")
 ALGORITHMS = (*PRIMARY_ALGORITHMS, "baseline", "item_knn", "nmf")
 

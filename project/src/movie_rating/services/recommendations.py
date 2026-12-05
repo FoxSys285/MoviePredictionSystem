@@ -1,6 +1,4 @@
-"""Account recommendations, using explicit profile ratings without MovieLens ID aliasing."""
-
-import json
+"""Account recommendations with an explicit most-active-user cold-start strategy."""
 
 import numpy as np
 import pandas as pd
@@ -8,18 +6,38 @@ from scipy.optimize import nnls
 
 from movie_rating.services.catalog import CatalogService, movie_records
 from movie_rating.services.demo_profiles import dataset_source_key
-from movie_rating.services.prediction import PredictionService
-from movie_rating.settings import ALGORITHMS, Settings
-from movie_rating.training import current_run
+from movie_rating.services.recommendation_models import RecommendationModels
+from movie_rating.settings import Settings
 
 
 class RecommendationService:
     def __init__(self, settings: Settings, catalog: CatalogService):
         self.settings = settings
         self.catalog = catalog
-        self.prediction = PredictionService(settings)
+        self.models = RecommendationModels(settings)
         self.genre_fingerprint = None
         self.features = None
+        self.user_counts_key = None
+        self.user_counts = None
+
+    def _most_active_user(self, model):
+        counts = getattr(model, "user_rating_counts", None)
+        if counts is None:
+            # Compatibility for older CLI snapshots which did not save fit counts.
+            key = dataset_source_key(self.settings)
+            if self.user_counts_key != key:
+                totals = pd.Series(dtype="int64")
+                with pd.read_csv(self.settings.dataset_dir / "ratings.csv", usecols=["userId"],
+                                 chunksize=self.settings.data.chunksize) as chunks:
+                    for chunk in chunks:
+                        totals = totals.add(chunk.userId.value_counts(), fill_value=0)
+                self.user_counts, self.user_counts_key = totals, key
+            counts = self.user_counts.reindex(model.user_ids, fill_value=0).to_numpy()
+        if not len(counts) or np.max(counts) <= 0:
+            raise ValueError("Chưa có user có dữ liệu để làm hồ sơ gợi ý dự phòng.")
+        # Deterministic tie break even for artifacts with unsorted IDs.
+        position = np.lexsort((model.user_ids, -np.asarray(counts)))[0]
+        return int(model.user_ids[position]), int(counts[position])
 
     def _genre_features(self, movies):
         if self.genre_fingerprint != self.catalog.fingerprint:
@@ -108,29 +126,34 @@ class RecommendationService:
         mode, selected, run_id = "popular", None, None
         strategy = "community_popularity"
         model_status = "not_trained"
-        available_algorithms = []
-        if (self.settings.artifacts_dir / "latest.json").is_file():
-            run = current_run(self.settings)
-            report = json.loads((run / "validation.json").read_text(encoding="utf-8"))
-            available_algorithms = [
-                name for name in ALGORITHMS if (run / f"{name}.joblib").is_file()
-            ]
+        available = self.models.available()
+        available_algorithms = list(available)
+        minimum = self.settings.data.minimum_user_ratings
+        known_history_count = 0
+        reference_user_id, reference_rating_count = None, None
+        fallback_reason = None
+        if available:
             model_status = "ready"
-            name = (
-                report.get("best_recommendation_algorithm", report["best_algorithm"])
-                if algorithm == "auto"
-                else algorithm
-            )
+            name = min(available, key=lambda key: (
+                not available[key].get("preferred", False),
+                available[key].get("rmse") if available[key].get("rmse") is not None
+                else float("inf"), key,
+            )) if algorithm == "auto" else algorithm
             if name not in available_algorithms:
                 raise ValueError("Mô hình được chọn chưa được huấn luyện.")
-            if history:
-                model = self.prediction.load_model(str(run), name)
-                known_user = (
-                    dataset_profile is not None
-                    and dataset_profile["source_key"] == dataset_source_key(self.settings)
-                    and not dataset_profile["profile_modified"]
-                    and dataset_profile["dataset_user_id"] in model.user_ids
-                )
+            descriptor = available[name]
+            model = self.models.load(descriptor)
+            known_items = set(map(int, model.movie_ids))
+            known_history_count = len({row["movie_id"] for row in history
+                                       if row["movie_id"] in known_items})
+            known_user = (
+                dataset_profile is not None
+                and dataset_profile["source_key"] == dataset_source_key(self.settings)
+                and not dataset_profile["profile_modified"]
+                and dataset_profile["dataset_user_id"] in model.user_ids
+            )
+            scores = None
+            if known_history_count >= minimum:
                 if known_user:
                     uid = dataset_profile["dataset_user_id"]
                     scores = pd.Series(
@@ -140,14 +163,21 @@ class RecommendationService:
                     strategy = "trained_dataset_user"
                 else:
                     scores = self.profile_scores(model, history, name)
-                    strategy = "profile_fold_in" if scores is not None else "community_popularity"
-                if scores is not None:
-                    movies["predicted_rating"] = movies.movieId.map(scores)
-                    movies = movies.loc[movies.predicted_rating.notna()].copy()
-                    movies["affinity"] = movies.predicted_rating
-                    mode, selected, run_id = "model", name, report["run_id"]
-                else:
-                    model_status = "no_known_history_items"
+                    strategy = "profile_fold_in"
+            if scores is None:
+                reference_user_id, reference_rating_count = self._most_active_user(model)
+                scores = pd.Series(model.predict(
+                    np.full(len(model.movie_ids), reference_user_id), model.movie_ids,
+                ), index=model.movie_ids)
+                strategy = "most_active_user"
+                fallback_reason = ("no_history" if not history else "insufficient_known_history"
+                                   if known_history_count < minimum else "profile_unavailable")
+            if not np.isfinite(scores.to_numpy()).all():
+                raise ValueError("Model returned nonfinite recommendation scores.")
+            movies["predicted_rating"] = movies.movieId.map(scores.clip(0.5, 5))
+            movies = movies.loc[movies.predicted_rating.notna()].copy()
+            movies["affinity"] = movies.predicted_rating
+            mode, selected, run_id = "model", name, descriptor["run_id"]
         elif algorithm != "auto":
             raise ValueError("Mô hình được chọn chưa được huấn luyện.")
         if mode != "model" and history:
@@ -188,8 +218,13 @@ class RecommendationService:
             "model_status": model_status,
             "available_algorithms": available_algorithms,
             "requested_algorithm": algorithm,
-            "cold_start": strategy != "trained_dataset_user",
+            "cold_start": strategy not in {"trained_dataset_user", "profile_fold_in"},
             "strategy": strategy,
+            "minimum_history_count": minimum,
+            "known_history_count": known_history_count,
+            "reference_user_id": reference_user_id,
+            "reference_rating_count": reference_rating_count,
+            "fallback_reason": fallback_reason,
             "profile_type": "dataset" if dataset_profile else "personal",
             "dataset_user_id": dataset_profile["dataset_user_id"] if dataset_profile else None,
         }

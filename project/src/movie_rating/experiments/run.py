@@ -17,6 +17,7 @@ from movie_rating.experiments.devices import DEVICE_CHOICES, check_device_availa
 from movie_rating.experiments import (
     ALGORITHM_IDS,
     SPLIT_STRATEGY,
+    SVD_GENRE_TAG_METHOD,
     SVD_METHOD_NAMES,
     resolve_improvement_method,
 )
@@ -241,6 +242,20 @@ def main():
             splits, movies, provenance = prepare_sample(
                 settings.dataset_dir, args.max_users, args.seed, report,
                 sample_size=args.sample_size)
+        tag_source = None
+        provenance.pop("tags_sha256", None)
+        if improvement_method == SVD_GENRE_TAG_METHOD:
+            from movie_rating.experiments.algorithms.svd.genre_tags import TagFeatureSource
+
+            report("data", "Loading movie tag events for fold-specific feature snapshots")
+            tags_path = settings.dataset_dir / "tags.csv"
+            with tags_path.open("rb") as source:
+                provenance["tags_sha256"] = hashlib.file_digest(source, "sha256").hexdigest()
+            tags = pd.read_csv(tags_path, usecols=["movieId", "tag", "timestamp"],
+                               dtype={"movieId": "int32", "timestamp": "int64", "tag": "string"},
+                               keep_default_na=False)
+            tag_source = TagFeatureSource(tags)
+            tag_source.tags.to_parquet(data / "tags.parquet", index=False)
         provenance["split_report"] = splits["train"].attrs["split_report"]
         provenance["split_strategy"] = SPLIT_STRATEGY
         original_test_rows = splits["test"][list(RATING_DTYPES)].sort_values(
@@ -325,6 +340,8 @@ def main():
                 refit_train_validation=args.refit_85, n_jobs=1, report=report,
                 algorithms=algorithms_by_variant[variant],
                 independent_test=(independent_test if variant == "baseline" else None),
+                model_directory=folder / "recommendation_models",
+                tag_source=tag_source if variant == "improved" else None,
             )
             write_json(folder / f"{variant}.json", results[variant])
         completed = datetime.now(UTC).isoformat()

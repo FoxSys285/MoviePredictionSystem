@@ -3,6 +3,7 @@
 import numpy as np
 from numba import njit
 
+from movie_rating.experiments import SVD_GENRE_TAG_METHOD
 from movie_rating.experiments.algorithms.base import (
     MovieAlgorithm,
     finite_number,
@@ -223,6 +224,7 @@ class SVDBaseline(MovieAlgorithm):
         implicit = method == "svd_plus_plus_genre"
         genre = method == "svd_plus_plus_genre"
         adaptive_drift = method == "svd_aupd"
+        genre_tags = method == SVD_GENRE_TAG_METHOD
         history_ptr = self._gpu_aux_.get("history_ptr")
         history_items = self._gpu_aux_.get("history_items")
 
@@ -280,6 +282,10 @@ class SVDBaseline(MovieAlgorithm):
                     effective_item = q + self.genre_alpha_ * genre_mean[item_inverse]
                     prediction = mean + bu + bi + (user_vector * effective_item).sum(dim=1)
 
+            elif genre_tags:
+                prediction = prediction + (p * (q + self._gpu_side_vector(i, rows))).sum(dim=1)
+                side_weights = self._gpu_tables_["side_factors_"].weight
+                reg_loss = reg_loss + 0.5 * regularization * len(rows) * side_weights.square().sum()
             else:
                 prediction = prediction + (p * q).sum(dim=1)
 
@@ -294,6 +300,8 @@ class SVDBaseline(MovieAlgorithm):
             loss = 0.5 * error.square().sum() + reg_loss
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
+            if genre_tags:
+                side_weights.grad.div_(len(rows))
             if adaptive_drift:
                 # This coefficient is shared by all rows: use its mean mini-batch
                 # gradient to avoid step sizes growing with batch_size.

@@ -7,7 +7,7 @@ import { ExperimentProtocol } from "../components/ExperimentProtocol";
 import { ExperimentResults } from "../components/ExperimentResults";
 import { ExperimentRunner } from "../components/ExperimentRunner";
 import type { Dataset } from "../lib/api";
-import { isSvdMethod, SVD_METHOD_NAMES, type SvdMethod } from "../lib/experiment-comparison";
+import { SVD_METHOD_NAMES, type SelectableSvdMethod } from "../lib/experiment-comparison";
 import { usePreferences } from "../lib/preferences";
 import "../experiments.css";
 
@@ -27,16 +27,16 @@ const algorithms = [
 const svdImprovementOptions = [
   { id: "svd_aupd",
     description: "Adaptive User Preference Drift: hiệu chỉnh rating SVD theo chênh lệch sở thích thể loại dài hạn và gần đây. Mức ảnh hưởng phụ thuộc số rating gần đây; hồ sơ chỉ dùng lịch sử trước thời điểm dự đoán trong tập fit." },
-  { id: "svd_plus_plus_genre",
-    description: "Thêm trung bình embedding của các thể loại phim vào vector phim. Mỗi embedding được học từ sai số rating trên Train; trọng số alpha được chọn bằng Validation. Phim mới trong lịch sử rating vẫn dùng được embedding thể loại từ metadata." },
+  { id: "svd_genre_tags",
+    description: "Kết hợp embedding thể loại với vector tag của phim. TF-IDF và Truncated SVD nén cụm tag xuống 16 chiều. Mỗi lượt fit chỉ dùng tag trước mốc thời gian của tập học." },
 ] as const;
 
 const improvementStorageKey = "movie-experiment-improvement-method";
 
-function savedImprovementMethod(): SvdMethod {
+function savedImprovementMethod(): SelectableSvdMethod {
   try {
     const saved = localStorage.getItem(improvementStorageKey);
-    if (isSvdMethod(saved)) return saved;
+    if (saved === "svd_genre_tags" || saved === "svd_plus_plus_genre") return "svd_genre_tags";
   } catch { /* The selector also works without browser storage. */ }
   return "svd_aupd";
 }
@@ -85,7 +85,7 @@ export function Experiments({ dataset, datasetLoading }: { dataset: Dataset | nu
       ? current.filter((id) => id !== algorithm) : [...current, algorithm]);
   }
 
-  function chooseImprovementMethod(method: SvdMethod) {
+  function chooseImprovementMethod(method: SelectableSvdMethod) {
     setImprovementMethod(method);
     try { localStorage.setItem(improvementStorageKey, method); } catch { /* Storage is optional. */ }
   }

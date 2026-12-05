@@ -2,8 +2,8 @@
 
 Backend FastAPI và frontend React/TypeScript phục vụ tìm kiếm phim, chi tiết,
 đánh giá cá nhân, tài khoản, lịch sử đánh giá và gợi ý phim. Phần thực nghiệm
-gồm bốn thuật toán cơ sở và hai phương án cải tiến **SVD++** và
-**SVD++ + Genre Embeddings**. Các lượt thực nghiệm chia theo thời gian trong
+gồm bốn thuật toán cơ sở và hai phương án cải tiến **SVD-AUPD** và
+**SVD + Genre Embeddings + Compressed Tag Features**. Các lượt thực nghiệm chia theo thời gian trong
 từng user với tỷ lệ mục tiêu 70/15/15.
 
 Giao diện thực nghiệm ở `/experiments`, mở từ menu hoặc nút nổi **Thực nghiệm**.
@@ -88,6 +88,23 @@ file TOML khác hoặc đặt `MOVIE_DATASET_DIR` và `MOVIE_ARTIFACTS_DIR`.
 Mô hình được lưu trong `artifacts/runs/`; `latest.json` trỏ tới run đang dùng.
 NCF dùng CUDA nếu môi trường PyTorch hỗ trợ. Huấn luyện toàn bộ dataset cần
 được cân nhắc theo RAM, GPU và thời gian thực tế.
+
+Phần **Thuật toán gợi ý** hỗ trợ **SVD-AUPD** và **SVD + Genre Embeddings + Compressed Tag Features**.
+Ứng dụng dùng mô hình CLI hoặc các lượt thực nghiệm đã hoàn tất. Thực nghiệm mới
+lưu thêm mô hình trong `artifacts/experiments/<run>/recommendation_models/`.
+Với lượt cũ còn dữ liệu và siêu tham số, lần gợi ý đầu tiên tự khôi phục mô hình
+bằng một lần fit với cấu hình đã chọn trên Train (thêm Validation nếu lượt đó
+đã chọn refit), không chạy lại GridSearchCV và không học từ Test. Mô hình được
+lưu để dùng lại; việc khôi phục này dùng CPU để tương thích thiết bị hiện tại.
+
+User cần ít nhất `data.minimum_user_ratings` phim đã đánh giá có trong mô hình
+(mặc định **10**, tính theo số phim khác nhau) để dùng hồ sơ cá nhân. Hồ sơ dataset
+nguyên bản dùng trực tiếp user đã học; hồ sơ cá nhân hoặc đã chỉnh sửa được cập
+nhật từ đánh giá của chính user, giữ cố định tham số phim. Nếu chưa đủ dữ liệu,
+hệ thống dùng user có nhiều mẫu nhất trong dữ liệu huấn luyện của mô hình đang
+chọn (nếu bằng nhau, chọn ID nhỏ hơn), và hiển thị user nguồn cùng số mẫu. Khi có
+đủ đánh giá, lần tải gợi ý tiếp theo tự chuyển sang hồ sơ cá nhân. Phim user hiện
+tại đã đánh giá luôn được loại khỏi gợi ý; lịch sử tài khoản không bị thay đổi.
 
 ## Tài khoản và API
 

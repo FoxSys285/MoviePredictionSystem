@@ -20,6 +20,7 @@ from movie_rating.experiments import (
     ALGORITHM_IDS,
     SPLIT_STRATEGY,
     SVD_METHOD_NAMES,
+    SVD_GENRE_TAG_METHOD,
     resolve_improvement_method,
 )
 
@@ -226,7 +227,7 @@ class ExperimentJobs:
                 or len(algorithms) != len(set(algorithms)) or set(algorithms) - set(ALGORITHM_IDS)):
             raise ValueError("Chọn phiên bản và ít nhất một thuật toán hợp lệ.")
         if variant == "improved" and set(algorithms) != {"svd"}:
-            raise ValueError("Chỉ hỗ trợ SVD-AUPD và SVD++ with Genre Embeddings.")
+            raise ValueError("Lượt cải tiến chỉ hỗ trợ thuật toán SVD.")
         if external_test_file is not None and variant != "baseline":
             raise ValueError("CSV Test độc lập chỉ hỗ trợ thí nghiệm thuật toán cơ sở.")
         test_data_source = "independent_csv" if external_test_file is not None else "original_split"
@@ -262,6 +263,9 @@ class ExperimentJobs:
                 if not (self.settings.dataset_dir / name).is_file():
                     raise FileNotFoundError(
                         "Chưa có ratings.csv và movies.csv để chạy thực nghiệm.")
+            if (improvement_method == SVD_GENRE_TAG_METHOD
+                    and not (self.settings.dataset_dir / "tags.csv").is_file()):
+                raise FileNotFoundError("Cần tags.csv để chạy SVD với thể loại và tag.")
             prepared = self.cached_preparation(max_users, seed, sample_size)
             run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S-") + uuid4().hex[:8]
             folder = self.root / run_id

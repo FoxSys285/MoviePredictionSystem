@@ -10,9 +10,10 @@ from sklearn.metrics import make_scorer, mean_absolute_error, root_mean_squared_
 from sklearn.model_selection import GridSearchCV, ParameterGrid
 from sklearn.utils.validation import check_is_fitted
 
-from movie_rating.experiments import DEFAULT_SVD_METHOD, SPLIT_STRATEGY, SVD_GENRE_METHOD, SVD_METHOD_NAMES
+from movie_rating.experiments import (
+    DEFAULT_SVD_METHOD, SPLIT_STRATEGY, SVD_GENRE_TAG_METHOD, SVD_METHOD_NAMES,
+)
 from movie_rating.experiments.algorithms import ALGORITHM_REGISTRY, build_algorithm
-from movie_rating.experiments.algorithms.svd.improved import SVD_GENRE_ALPHA_VALUES
 from movie_rating.experiments.baseline import BiasBaseline, GlobalMeanBaseline
 from movie_rating.experiments.config import (
     default_parameter_grids,
@@ -41,6 +42,7 @@ class MovieRegressor(RegressorMixin, BaseEstimator):
     def __init__(
         self, algorithm, variant="baseline", movies=None, parameters=None, report=None,
         early_stopping=False, inner_validation_fraction=CV_INNER_VALIDATION_FRACTION,
+        tag_source=None,
     ):
         self.algorithm = algorithm
         self.variant = variant
@@ -49,11 +51,13 @@ class MovieRegressor(RegressorMixin, BaseEstimator):
         self.report = report
         self.early_stopping = early_stopping
         self.inner_validation_fraction = inner_validation_fraction
+        self.tag_source = tag_source
 
     def fit(self, X, y):
         training = X.drop(columns="rating", errors="ignore").copy()
         training["rating"] = np.asarray(y, dtype=np.float64)
-        self.model_ = build_algorithm(self.algorithm, self.variant, **(self.parameters or {}))
+        self.model_ = build_algorithm(
+            self.algorithm, self.variant, tag_source=self.tag_source, **(self.parameters or {}))
         self.model_.record_train_rmse = False
         if self.report is not None:
             self.report(f"search:{self.algorithm}",
@@ -96,7 +100,7 @@ def grid_search_algorithm(
     algorithm, train, movies, parameter_grid, *, variant="baseline",
     cv=None, n_jobs=1, report=None, early_stopping=False,
     inner_validation_fraction=CV_INNER_VALIDATION_FRACTION,
-    refit="rmse",
+    refit="rmse", tag_source=None,
 ):
     """Choose parameters on five Train-only folds; optionally refit best on all Train."""
     candidates = list(ParameterGrid(parameter_grid))
@@ -106,6 +110,7 @@ def grid_search_algorithm(
         estimator=MovieRegressor(
             algorithm, variant=variant, movies=movies, report=report,
             early_stopping=early_stopping, inner_validation_fraction=inner_validation_fraction,
+            tag_source=tag_source,
         ),
         param_grid={"parameters": candidates},
         scoring=SCORING,
@@ -129,25 +134,6 @@ def _predict(model, frame):
 
 def _score(model, frame):
     return evaluate_predictions(frame.rating, _predict(model, frame))
-
-
-def _svd_genre_alpha_values(parameter_grid):
-    """Validate weights that are selected with outer Validation, after Train CV."""
-    values = parameter_grid.get("genre_alpha", SVD_GENRE_ALPHA_VALUES)
-    if isinstance(values, (str, bytes)):
-        raise ValueError("SVD genre_alpha must be a nonempty list of positive numbers.")
-    try:
-        raw_values = list(values)
-        if any(isinstance(value, (bool, np.bool_)) for value in raw_values):
-            raise ValueError("SVD genre_alpha values must be numeric, not boolean.")
-        alphas = [float(value) for value in raw_values]
-    except (TypeError, ValueError) as error:
-        raise ValueError("SVD genre_alpha must be a nonempty list of positive numbers.") from error
-    if not alphas or not np.isfinite(alphas).all() or any(alpha <= 0 for alpha in alphas):
-        raise ValueError("SVD genre_alpha values must be finite and greater than zero.")
-    if len(alphas) != len(set(alphas)):
-        raise ValueError("SVD genre_alpha values must be unique.")
-    return sorted(alphas)
 
 
 def _cohort_setup(history, movies):
@@ -321,7 +307,7 @@ def _parameter_curve(search, parameter, default=None):
 
 def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                    refit_train_validation=False, n_jobs=1, report=None, algorithms=None,
-                   independent_test=None):
+                   independent_test=None, model_directory=None, tag_source=None):
     """Run the selected models plus Global Mean and Bias baselines.
 
     Parameter grids can override config.py's starting grids per algorithm.
@@ -341,11 +327,10 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
     if set(parameter_grids) != set(chosen):
         raise ValueError(f"Provide parameter grids for exactly {chosen}.")
     method = None
-    genre_alphas = (None,)
     if variant == "improved":
         method, method_grid = svd_search_grid(parameter_grids["svd"])
-        if method == SVD_GENRE_METHOD:
-            genre_alphas = _svd_genre_alpha_values(parameter_grids["svd"])
+        if method == SVD_GENRE_TAG_METHOD and tag_source is None:
+            raise ValueError("Genre and tag SVD requires tags.csv.")
     validate_splits(splits)
     train, validation, test = (splits[name] for name in ("train", "validation", "test"))
     if independent_test is not None and variant != "baseline":
@@ -378,7 +363,7 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             option_search_started = perf_counter()
             search = grid_search_algorithm(
                 algorithm, train, movies, method_grid, variant=variant,
-                cv=cv, n_jobs=n_jobs, report=report, refit=False,
+                cv=cv, n_jobs=n_jobs, report=report, refit=False, tag_source=tag_source,
             )
             option_search_seconds = perf_counter() - option_search_started
             index, cv_parameters = _best_search_result(search)
@@ -387,32 +372,18 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
             del search
 
             option_val_started = perf_counter()
-            alpha_curve = []
-            best_fit = None
-            for alpha in genre_alphas:
-                parameters = dict(cv_parameters)
-                if alpha is not None:
-                    parameters["genre_alpha"] = alpha
-                candidate = build_algorithm(algorithm, variant, **parameters)
-                if report is not None:
-                    description = (f"alpha={alpha:g}: {name}" if alpha is not None
-                                   else f"early stopping: {name}")
-                    report(f"validation:{algorithm}", f"Validation / {description}")
-                    candidate.report = lambda message, key=algorithm: report(
-                        f"validation:{key}", message)
-                candidate.fit_with_validation(train, validation, movies)
-                count = getattr(candidate, "best_iterations_", None)
-                if (not isinstance(count, Integral) or isinstance(count, bool) or count < 1
-                        or not candidate.iteration_parameter):
-                    raise ValueError(f"{name} must expose a positive best_iterations_ count.")
-                metrics = _score(candidate, validation)
-                key = (metrics["rmse"], metrics["mae"], alpha or 0.0)
-                if best_fit is None or key < best_fit[0]:
-                    best_fit = (key, candidate, parameters, metrics, int(count))
-                if alpha is not None:
-                    alpha_curve.append({"alpha": alpha, **metrics})
-            del candidate
-            _, model, parameters, metrics, count = best_fit
+            parameters = cv_parameters
+            model = build_algorithm(algorithm, variant, tag_source=tag_source, **parameters)
+            if report is not None:
+                report(f"validation:{algorithm}", f"Validation / early stopping: {name}")
+                model.report = lambda message, key=algorithm: report(f"validation:{key}", message)
+            model.fit_with_validation(train, validation, movies)
+            count = getattr(model, "best_iterations_", None)
+            if (not isinstance(count, Integral) or isinstance(count, bool) or count < 1
+                    or not model.iteration_parameter):
+                raise ValueError(f"{name} must expose a positive best_iterations_ count.")
+            count = int(count)
+            metrics = _score(model, validation)
             option_validation_seconds = perf_counter() - option_val_started
             final_option_parameters = {**parameters, model.iteration_parameter: count}
             improved_option = {
@@ -430,11 +401,11 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                 "search_seconds": option_search_seconds,
                 "validation_seconds": option_validation_seconds,
             }
-            if method == SVD_GENRE_METHOD:
-                improved_option.update(
-                    cv_parameters=cv_parameters, alpha=parameters["genre_alpha"],
-                    alpha_selection="validation", validation_alpha_curve=alpha_curve,
-                )
+            if method == SVD_GENRE_TAG_METHOD:
+                improved_option["tag_features"] = {
+                    "validation_fit": model.tag_summary(),
+                    "validation_ratings_with_tags": int(model.tag_coverage(validation).sum()),
+                }
             if method == DEFAULT_SVD_METHOD:
                 improved_option["drift"] = {"validation_fit": model.drift_summary()}
             models[algorithm] = model
@@ -513,7 +484,8 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
         history = pd.concat([train, validation], ignore_index=True)
         history = history.sort_values(["userId", "timestamp", "movieId"], kind="stable")
         for algorithm in chosen:
-            models[algorithm] = build_algorithm(algorithm, variant, **final_parameters[algorithm])
+            models[algorithm] = build_algorithm(
+                algorithm, variant, tag_source=tag_source, **final_parameters[algorithm])
             if report is not None:
                 name = improved_option["name"] if improved_option is not None else algorithm
                 report(f"refit:{algorithm}", f"Refit Train + Validation: {name}")
@@ -527,8 +499,21 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
                 improved_option["refit_seconds"] = refit_seconds[algorithm]
                 if method == DEFAULT_SVD_METHOD:
                     improved_option["drift"]["refit"] = models[algorithm].drift_summary()
+                if method == SVD_GENRE_TAG_METHOD:
+                    improved_option["tag_features"]["refit"] = models[algorithm].tag_summary()
         reference.fit(history)
         bias_reference.fit(history)
+
+    if model_directory is not None:
+        from pathlib import Path
+
+        from movie_rating.services.recommendation_models import save_recommendation_model
+
+        fit_history = history if refit_train_validation else train
+        for algorithm, model in models.items():
+            name = method if variant == "improved" else (
+                "ridge" if algorithm == "linear" else algorithm)
+            save_recommendation_model(model, fit_history, Path(model_directory) / f"{name}.joblib")
 
     # Test is first accessed for scoring only after every tuning/refit decision.
     if report is not None:
@@ -544,6 +529,9 @@ def run_experiment(splits, movies, parameter_grids=None, *, variant="baseline",
     test_metrics["bias_baseline"] = all_test_metrics["bias_baseline"]
     if improved_option is not None:
         improved_option["test"] = test_metrics["svd"]
+        if method == SVD_GENRE_TAG_METHOD:
+            improved_option["tag_features"]["test_ratings_with_tags"] = int(
+                models["svd"].tag_coverage(test).sum())
     cohort_metrics = {
         "validation": {
             "thresholds": validation_cohorts["thresholds"],

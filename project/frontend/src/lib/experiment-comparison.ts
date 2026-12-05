@@ -10,9 +10,11 @@ export function executionDeviceName(device: string) {
 export const EXPERIMENT_SPLIT_LABEL = "Theo từng user · 70/15/15";
 export const SVD_METHOD_NAMES = {
   svd_aupd: "SVD-AUPD",
+  svd_genre_tags: "SVD + Genre Embeddings + Compressed Tag Features",
   svd_plus_plus_genre: "SVD++ with Genre Embeddings",
 } as const;
 export type SvdMethod = keyof typeof SVD_METHOD_NAMES;
+export type SelectableSvdMethod = Exclude<SvdMethod, "svd_plus_plus_genre">;
 
 export function isSvdMethod(value: string | null): value is SvdMethod {
   return value !== null && Object.prototype.hasOwnProperty.call(SVD_METHOD_NAMES, value);
@@ -51,6 +53,12 @@ export type ImprovementOptionResult = {
   best_iterations?: number;
   learning_curve?: TrainingHistoryPoint[];
   drift?: { validation_fit: Record<string, number>; refit?: Record<string, number> };
+  tag_features?: {
+    validation_fit: Record<string, number>;
+    refit?: Record<string, number>;
+    validation_ratings_with_tags: number;
+    test_ratings_with_tags: number;
+  };
 };
 // Only explicit option results from the selected run belong here. Legacy flat
 // "improved" metrics do not identify a user-configured improvement option.

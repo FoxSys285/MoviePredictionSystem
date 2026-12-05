@@ -4,10 +4,9 @@ from copy import deepcopy
 
 from movie_rating.experiments import (
     DEFAULT_SVD_METHOD,
-    SVD_GENRE_METHOD,
+    SVD_GENRE_TAG_METHOD,
     resolve_improvement_method,
 )
-from movie_rating.experiments.algorithms.svd.improved import SVD_GENRE_ALPHA_VALUES
 
 BASELINE_GRIDS = {
     "linear": {"fit_intercept": [True], "smoothing": [5.0, 20.0]},
@@ -30,15 +29,14 @@ def default_parameter_grids(variant="baseline", *, improvement_method=None):
             "regularization": [0.02, 0.05], "drift_window_days": [30, 90, 180],
             "drift_kappa": [5, 20], "drift_smoothing": [5],
         }}
-    grid = {"method": [method], "factors": [32, 64], "regularization": [0.02, 0.05],
-            "epochs": [20]}
-    if method == SVD_GENRE_METHOD:
-        grid["genre_alpha"] = list(SVD_GENRE_ALPHA_VALUES)
-    return {"svd": grid}
+    return {"svd": {
+        "method": [SVD_GENRE_TAG_METHOD], "factors": [16, 32], "regularization": [0.02],
+        "epochs": [20], "tag_components": [16], "tag_min_movies": [3],
+    }}
 
 
 def svd_search_grid(parameter_grid):
-    """Validate the single method and reserve genre weight for outer Validation."""
+    """Validate the single improvement method for Train CV."""
     try:
         method, = parameter_grid.get("method", [DEFAULT_SVD_METHOD])
     except (TypeError, ValueError) as error:
@@ -46,6 +44,4 @@ def svd_search_grid(parameter_grid):
     if method is None:
         raise ValueError("Choose exactly one SVD improvement method per run.")
     method = resolve_improvement_method("improved", method)
-    grid = {**parameter_grid, "method": [method]}
-    grid.pop("genre_alpha", None)
-    return method, grid
+    return method, {**parameter_grid, "method": [method]}

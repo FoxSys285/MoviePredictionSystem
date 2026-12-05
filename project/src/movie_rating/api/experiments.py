@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from movie_rating.api.accounts import check_origin
-from movie_rating.experiments import SPLIT_STRATEGY, SVD_METHOD_NAMES
+from movie_rating.experiments import SPLIT_STRATEGY, SVD_RESULT_METHOD_NAMES
 from movie_rating.experiments.jobs import ExperimentJobs, read_events
 
 
@@ -23,7 +23,7 @@ class StartExperiment(BaseModel):
     seed: int = Field(42, ge=0, le=2**32 - 1)
     refit_85: bool = False
     device: Literal["auto", "cpu", "cuda"] = "auto"
-    improvement_method: Literal["svd_aupd", "svd_plus_plus_genre"] | None = None
+    improvement_method: Literal["svd_aupd", "svd_genre_tags"] | None = None
 
     @field_validator("algorithms")
     @classmethod
@@ -36,7 +36,7 @@ class StartExperiment(BaseModel):
     @classmethod
     def improved_supports_svd_only(cls, values, info):
         if info.data.get("variant") == "improved" and set(values) != {"svd"}:
-            raise ValueError("Chỉ hỗ trợ SVD-AUPD và SVD++ with Genre Embeddings.")
+            raise ValueError("Lượt cải tiến chỉ hỗ trợ thuật toán SVD.")
         return values
 
 
@@ -139,7 +139,7 @@ def experiment_router(settings):
                 option for option in method_options
                 if isinstance(option, dict)
                 and isinstance(option.get("id"), str)
-                and option["id"] in SVD_METHOD_NAMES
+                and option["id"] in SVD_RESULT_METHOD_NAMES
                 and option.get("validation") and option.get("test")
             ]
             if not supported_options:
@@ -162,7 +162,7 @@ def experiment_router(settings):
             for option in supported_options:
                 item = {
                     "id": f"{job['id']}:{option['id']}",
-                    "name": SVD_METHOD_NAMES[option["id"]],
+                    "name": SVD_RESULT_METHOD_NAMES[option["id"]],
                     "validation": option["validation"], "test": option["test"],
                     "run_id": job["id"], "run_name": job.get("name", job["id"]),
                     "run_sample_size": run_sample_size,
@@ -174,7 +174,7 @@ def experiment_router(settings):
                 for key in ("alpha", "factor_curve", "validation_alpha_curve",
                             "validation_selection", "alpha_selection", "search_seconds",
                             "validation_seconds", "refit_seconds", "learning_curve",
-                            "best_iterations", "drift", "cv"):
+                            "best_iterations", "drift", "tag_features", "cv"):
                     if key in option:
                         item[key] = option[key]
                 options.append(item)
