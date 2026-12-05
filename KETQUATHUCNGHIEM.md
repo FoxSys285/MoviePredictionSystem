@@ -36,8 +36,21 @@ Kết quả tham chiếu:
 
 | Phương án | Trạng thái |
 |---|---|
-| SVD-AUPD | Chưa có kết quả trong bảng |
+| SVD-AUPD | Hoàn tất — Validation RMSE `0.791901`, Test RMSE `0.793690` |
 | SVD++ with Genre Embeddings | Chưa có kết quả trong bảng |
+
+### SVD-AUPD trên toàn bộ MovieLens 25M
+
+- **Run ID:** `20261204T144531-5c5ec086`
+- **Trạng thái:** Hoàn tất (`120/120` fit)
+- **Hoàn tất lúc:** `2026-12-04T18:06:48.577110+00:00`
+- **Giao thức:** `per_user_temporal`, 5-fold expanding CV trên Train, refit Train + Validation 85% trước Test gốc
+- **Dữ liệu:** `24.868.642` lượt rating của `158.951` user; Train `17.481.188`, Validation `3.724.226`, Test `3.663.228`
+- **Cấu hình chọn:** `factors=32`, `epochs=20`, `regularization=0.02`, drift window `90` ngày, `kappa=5`, `smoothing=5`, `seed=42`
+
+| Phương án | RMSE CV 5-fold | MAE CV 5-fold | RMSE Validation | MAE Validation | RMSE Test | MAE Test |
+|---|---:|---:|---:|---:|---:|---:|
+| SVD-AUPD | 0.8285798 ± 0.0309686 | 0.6287608 ± 0.0269008 | **0.7919010** | **0.5963812** | **0.7936900** | **0.5957812** |
 
 ## 3. Kết quả cải tiến từ cấu hình trước đây
 
